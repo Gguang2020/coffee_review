@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HDF5 转换与 LeRobot 静止帧裁剪</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f5f2;color:#202c27;font:15px system-ui,"Microsoft YaHei",sans-serif}main{max-width:1100px;margin:32px auto;padding:0 20px}h1{font-size:26px;margin:0 0 6px}.sub{color:#65736c;margin:0 0 22px}.panel{background:white;border:1px solid #dce3de;border-radius:12px;padding:18px;margin:14px 0}.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:10px 0}input,button{font:inherit;padding:9px 11px;border:1px solid #cbd5cf;border-radius:7px}input[type=text]{flex:1;min-width:220px}input[type=number]{width:90px}button{background:#f8faf8;cursor:pointer}button.primary{background:#1e684f;color:white;border-color:#1e684f}button:disabled{opacity:.5;cursor:default}.browser{display:grid;grid-template-columns:1fr 1fr;gap:8px;max-height:320px;overflow:auto;margin-top:12px}.item{border:1px solid #e0e6e2;border-radius:8px;padding:10px;display:flex;gap:10px;align-items:center;min-width:0}.item.file-item{display:grid;grid-template-columns:22px minmax(100px,1fr) minmax(150px,230px) auto;grid-template-rows:auto auto;column-gap:9px;row-gap:6px}.item.file-item>input[type=checkbox]{grid-column:1;grid-row:1/3}.item.file-item>label:not(.reconvert){grid-column:2/5;grid-row:1;min-width:0}.item.file-item>input[type=text]{grid-column:2;grid-row:2;width:100%;min-width:0;max-width:none}.item.file-item>.itemstate{grid-column:3;grid-row:2}.item.file-item>.reconvert{grid-column:4;grid-row:2}.item label{overflow-wrap:anywhere;flex:1}.item small{color:#6c7972}.item input{padding:0}.item .itemstate{font-size:12px;white-space:nowrap}.itemstate[data-state=converted]{color:#256441}.itemstate[data-state=incomplete]{color:#a45c18}.reconvert{display:flex;align-items:center;gap:5px;font-size:12px;white-space:nowrap}.grid{display:grid;grid-template-columns:repeat(3,minmax(180px,1fr));gap:12px}.field{display:grid;gap:5px}.field label{color:#59665f}.field input{width:100%}.checks{display:flex;gap:22px;flex-wrap:wrap}.checks label{display:flex;align-items:center;gap:7px}.status{color:#53645b;white-space:pre-wrap}.task{border-top:1px solid #e5eae6;padding:11px 0}.taskhead{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.tag{border-radius:20px;padding:3px 9px;background:#edf2ef;font-size:13px}.tag.failed{background:#ffe6e2;color:#9b3327}.tag.done{background:#e2f4e9;color:#256441}.taskprogress{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;margin:8px 0}.taskprogress progress{grid-column:1/-1}.taskprogress span{color:#53645b;font-size:13px}.log{margin:8px 0 0;max-height:200px;overflow:auto;padding:10px;background:#17211d;color:#d4e4da;border-radius:7px;white-space:pre-wrap;font:12px/1.5 ui-monospace,monospace}#job{display:none}progress{width:100%;height:12px}@media(max-width:650px){.browser,.grid{grid-template-columns:1fr}.item.file-item{grid-template-columns:22px minmax(0,1fr) minmax(130px,auto) auto}}
+</style>
+<main>
+<h1>HDF5 转换与 LeRobot 静止帧裁剪</h1>
+<p class="sub">选择 HDF5 数据目录进行转换，或选择已有 LeRobot 数据集并裁剪开头/结尾静止帧。</p>
+<section class="panel">
+  <strong>选择本地数据目录</strong>
+  <div class="row"><input id="path" type="text" value="/home/astribot/work/dataset_tool/data_review/coffee_review/data" placeholder="输入要浏览的目录绝对路径"><button id="browse">浏览</button><button id="up">上一级</button><button id="selectAll">选中当前可处理项</button></div>
+  <div id="entries" class="browser"></div>
+  <div class="row"><span id="selected" class="status">尚未选择目录</span></div>
+</section>
+<section class="panel">
+  <strong>转换与裁剪设置</strong>
+  <div class="grid" style="margin-top:12px">
+    <div class="field"><label for="output">输出根目录</label><input id="output" type="text" value="/home/astribot/work/dataset_tool/data_review/coffee_review/data/lerobot_output" placeholder="例如 /data/lerobot_output"></div>
+    <div class="field"><label for="fps">帧率</label><input id="fps" type="number" value="30" min="1" max="240"></div>
+    <div class="field"><label for="robot">机器人类型</label><input id="robot" type="text" value="S1-stationary"></div>
+    <div class="field"><label for="episodeWorkers">每个数据集的 episode 并发数</label><input id="episodeWorkers" type="number" value="2" min="1" max="64"></div>
+    <div class="field"><label for="nproc">图像写入进程数</label><input id="nproc" type="number" value="2" min="1" max="64"></div>
+    <div class="field"><label for="nthreads">图像写入线程数</label><input id="nthreads" type="number" value="2" min="1" max="64"></div>
+    <div class="field"><label for="prompt">统一 coarse prompt</label><input id="prompt" type="text" placeholder="读取 JSON 标注；没有 Labels 时自动填入默认提示"></div>
+  </div>
+  <div class="checks" style="margin:14px 0"><label><input id="replace" type="checkbox" checked>用上一帧 action 替换当前 state</label><label><input id="original" type="checkbox" checked>保留原始 state（ori state）</label></div>
+  <div style="margin:12px 0">
+    <label><input type="checkbox" id="filterWithLerobot"> 使用已下载的 LeRobot 数据筛选 HDF5 episode</label>
+    <div id="filterSummary" class="status" style="margin:8px 0"></div>
+    <small class="sub">自动读取已选数据目录内的 LeRobot 元信息，按 episode_index 对应 HDF5 文件名排序后的序号。</small>
+  </div>
+  <label><input type="checkbox" id="trimEnabled"> 裁去开头静止帧</label>
+  <label><input type="checkbox" id="trimTail"> 裁去结尾静止帧</label>
+  <details id="trimPanel" style="margin:12px 0">
+    <summary>裁剪阈值与抽样预览</summary>
+    <div class="row"><label for="sampleSource">抽样数据目录</label><select id="sampleSource"></select>
+      <button type="button" id="resample">重新抽样</button><span id="sampleStatus" class="status"></span></div>
+    <iframe id="trimPreview" title="裁剪参数与样本轨迹" style="width:100%;height:790px;border:1px solid #d7e0de;border-radius:8px"></iframe>
+  </details>
+  <p class="sub">选择 HDF5 输入时执行转换。选择 LeRobot 输入时，勾选开头或结尾静止帧选项后会裁剪 Parquet 与本地视频，写入输出根目录下的新数据集，原数据保持不变。</p>
+  <div class="row"><button id="start" class="primary">开始处理所选数据</button><span id="message" class="status" aria-live="polite"></span></div>
+</section>
+<section id="job" class="panel"><div class="row" style="justify-content:space-between"><strong id="jobTitle">转换任务</strong><button id="stop" type="button">停止转换</button></div><progress id="progress" max="100" value="0"></progress><div id="tasks"></div></section>
+</main>
+<script>
+const $=s=>document.querySelector(s);let chosen=new Map(),polling=false,activeJobId='',filterRequestId=0;
+async function request(url,options){const response=await fetch(url,options),body=await response.json();if(!response.ok)throw Error(body.error||`请求失败 ${response.status}`);return body}
+function outputStateText(status){if(status.state==='converted')return `已转换 · ${status.episodes} episodes · ${status.frames} 帧`;if(status.state==='incomplete')return '上次转换未完成';return '尚未转换'}
+async function refreshOutputState(output,name,source,element){if(!output||!name){element.textContent='';element.dataset.state='new';element.parentElement.querySelector('.reconvert')?.setAttribute('hidden','');return}try{const query=new URLSearchParams({output,name,source}),status=await request('/api/status?'+query);element.textContent=outputStateText(status);element.dataset.state=status.state;const forceLabel=element.parentElement.querySelector('.reconvert');if(forceLabel)forceLabel.hidden=status.state!=='converted'}catch{element.textContent='无法读取输出状态';element.dataset.state='unknown'}}
+function draw(entries){const root=$('#entries');root.replaceChildren();for(const item of entries){const selectable=item.has_hdf5||item.has_lerobot;const kind=item.has_hdf5?'hdf5':'lerobot';const row=document.createElement('div');row.className=selectable?'item file-item':'item';if(selectable){const check=document.createElement('input');check.type='checkbox';check.checked=chosen.has(item.path);check.onchange=()=>{if(check.checked){const input=row.querySelector('input[type=text]');chosen.set(item.path,{dataset_name:input?.value||item.name,kind,lerobot_path:item.lerobot_path,reconvert:false})}else chosen.delete(item.path);const force=row.querySelector('.reconvert input');if(force)force.disabled=!check.checked;updateSelected()};row.append(check)}else{const spacer=document.createElement('span');spacer.style.width='16px';row.append(spacer)}const label=document.createElement('label');label.textContent=item.name;const note=document.createElement('small');note.textContent=item.has_hdf5?(item.has_labels?'HDF5 · 有 Labels':'HDF5 · 无标注 JSON，将用默认提示'):item.has_lerobot?'LeRobot 数据集 · 可裁剪':'目录';label.append(' ',note);row.append(label);if(item.has_hdf5){const name=document.createElement('input');name.type='text';name.value=chosen.get(item.path)?.dataset_name||item.name;name.title='输出数据集名称';name.oninput=()=>{const previous=chosen.get(item.path);if(previous)previous.dataset_name=name.value;clearTimeout(name.statusTimer);name.statusTimer=setTimeout(()=>refreshOutputState($('#output').value.trim(),name.value,item.path,status),250)};row.append(name);const status=document.createElement('small');status.className='itemstate';status.textContent=outputStateText(item);status.dataset.state=item.state||'new';row.append(status);const forceLabel=document.createElement('label');forceLabel.className='reconvert';forceLabel.hidden=item.state!=='converted';const force=document.createElement('input');force.type='checkbox';force.checked=chosen.get(item.path)?.reconvert||false;force.disabled=!row.querySelector('input[type=checkbox]').checked;force.onchange=()=>{const previous=chosen.get(item.path);if(previous)previous.reconvert=force.checked};forceLabel.append(force,document.createTextNode('重新转换'));row.append(forceLabel);refreshOutputState($('#output').value.trim(),name.value,item.path,status)}else if(item.has_lerobot){const name=document.createElement('input');name.type='text';name.value=chosen.get(item.path)?.dataset_name||item.name;name.title='裁剪后数据集名称';name.oninput=()=>{const previous=chosen.get(item.path);if(previous)previous.dataset_name=name.value};row.append(name);const status=document.createElement('small');status.className='itemstate';status.textContent='输出到新目录';row.append(status)}else{const enter=document.createElement('button');enter.textContent='进入';enter.onclick=()=>browse(item.path);row.append(enter)}root.append(row)}updateSelected()}
+const previewFrame=$('#trimPreview'), sampleSource=$('#sampleSource');
+function preview(){return previewFrame.contentWindow?.trimPreview;}
+function loadSamples(){
+  if(!preview())return;
+  if(!sampleSource.value){const lerobot=[...chosen.values()].some(settings=>settings.kind==='lerobot');preview().sampleSource('',lerobot);$('#sampleStatus').textContent=lerobot?'LeRobot 输入会直接使用 Parquet 状态数据检测':'先选择 HDF5 数据目录';return}
+  preview().sampleSource(sampleSource.value,false);
+  $('#sampleStatus').textContent=sampleSource.value?'最多 10 条，包含静止帧数和实际裁去帧数的极值轨迹':'先在上方勾选数据目录';
+}
+function syncSampleSources(){
+  const previous=sampleSource.value;
+  const sources=[...chosen].filter(([, settings])=>settings.kind==='hdf5').map(([path])=>path);
+  sampleSource.replaceChildren(...sources.map(path=>new Option(path,path)));
+  $('#resample').disabled=!sources.length;
+  if(!sources.length){const lerobot=[...chosen.values()].some(settings=>settings.kind==='lerobot');preview()?.sampleSource('',lerobot);$('#sampleStatus').textContent=lerobot?'LeRobot 输入会直接使用 Parquet 状态数据检测':'先选择 HDF5 数据目录';return}
+  if(chosen.has(previous))sampleSource.value=previous;
+  if(previous!==sampleSource.value)loadSamples();
+}
+function syncEnds(){
+  const head=$('#trimEnabled').checked, tail=$('#trimTail').checked;
+  if(head||tail)$('#trimPanel').open=true;
+  preview()?.ends(head,tail);
+}
+previewFrame.addEventListener('previewready',()=>{syncEnds();loadSamples();});
+$('#trimPanel').ontoggle=()=>{
+  if($('#trimPanel').open && !previewFrame.hasAttribute('src'))previewFrame.src='/trim-review';
+};
+$('#trimEnabled').onchange=syncEnds;$('#trimTail').onchange=syncEnds;
+$('#filterWithLerobot').onchange=refreshFilterSummary;
+sampleSource.onchange=loadSamples;$('#resample').onclick=loadSamples;
+function refreshFilterSummary(){
+  const summary=$('#filterSummary');
+  const requestId=++filterRequestId;
+  if(!$('#filterWithLerobot').checked){summary.replaceChildren();return}
+  const sources=[...chosen].filter(([, settings])=>settings.kind==='hdf5').map(([path])=>path);
+  if(!sources.length){summary.textContent='请先选择 HDF5 数据目录';return}
+  summary.textContent='正在索引 LeRobot episode…';
+  Promise.all(sources.map(async source=>{
+    try{return await request('/api/filter-preview?'+new URLSearchParams({source}))}
+    catch(error){return {source,error:error.message}}
+  })).then(results=>{
+    if(requestId!==filterRequestId)return;
+    summary.replaceChildren();
+    for(const item of results){
+      const row=document.createElement('div');
+      if(item.error)row.textContent=`${item.source} · ${item.error}`;
+      else{
+        row.textContent=`${item.source.split('/').pop()} · 原始 HDF5 ${item.hdf5_count} 条 → 匹配后 ${item.selected_count} 条`;
+        row.title=item.lerobot_path;
+      }
+      summary.append(row);
+    }
+  });
+}
+function updateSelected(){syncSampleSources();$('#selected').textContent=chosen.size?`已选 ${chosen.size} 个数据目录`:'尚未选择目录';refreshFilterSummary()}
+async function browse(path=$('#path').value.trim()){if(!path)return $('#message').textContent='请输入本地目录绝对路径';$('#message').textContent='正在读取目录…';try{const query=new URLSearchParams({path,output:$('#output').value.trim()}),result=await request('/api/browse?'+query);$('#path').value=result.path;draw(result.entries);$('#message').textContent=`${result.path} · ${result.entries.filter(item=>item.has_hdf5).length} 个 HDF5 目录 · ${result.entries.filter(item=>item.has_lerobot).length} 个 LeRobot 数据集`}catch(error){$('#message').textContent=error.message}}
+$('#browse').onclick=()=>browse();$('#path').onkeydown=e=>{if(e.key==='Enter')browse()};$('#up').onclick=()=>{const path=$('#path').value.replace(/\/+$/,'');const slash=path.lastIndexOf('/');if(slash>0)browse(path.slice(0,slash)||'/')};$('#selectAll').onclick=()=>{for(const item of document.querySelectorAll('.item')){const check=item.querySelector('input[type=checkbox]');if(check&&!check.checked){check.checked=true;check.dispatchEvent(new Event('change'))}}};
+function render(job){
+  const pageScrollY=window.scrollY;
+  const root=$('#tasks');
+  const logScroll=new Map([...root.querySelectorAll('.log')].map(log=>[
+    log.dataset.taskName,
+    {top:log.scrollTop,follow:log.scrollHeight-log.clientHeight-log.scrollTop<12}
+  ]));
+  $('#job').style.display='block';
+  const states={queued:'排队中',running:'运行中',stopping:'正在停止',stopped:'已停止',done:'已完成',failed:'失败'};
+  $('#jobTitle').textContent=`处理进度 ${job.current}/${job.total} · ${states[job.state]||job.state}`;
+  $('#stop').hidden=!['queued','running','stopping'].includes(job.state);
+  $('#stop').disabled=job.state==='stopping';
+  $('#progress').value=job.total?Math.round(job.tasks.filter(task=>['done','failed','skipped','stopped'].includes(task.state)).length/job.total*100):0;
+  root.replaceChildren();
+  for(const task of job.tasks){
+    const section=document.createElement('div');section.className='task';
+    const head=document.createElement('div');head.className='taskhead';
+    const title=document.createElement('strong');title.textContent=task.name;
+    const tag=document.createElement('span');
+    tag.className='tag '+(task.state==='done'||(task.state==='skipped'&&task.phase==='已转换，跳过重转')?'done':task.state==='failed'?'failed':'');
+    tag.textContent=task.state==='done'?'完成':task.state==='running'?'转换中':task.state==='stopped'?'已停止':task.state==='failed'?'失败':task.state==='skipped'?(task.phase==='已转换，跳过重转'?'已转换，跳过重转':'未运行'):'等待中';
+    head.append(title,tag);section.append(head);
+    const progress=document.createElement('div');progress.className='taskprogress';
+    const bar=document.createElement('progress');bar.max=100;bar.value=task.percent||0;
+    const phase=document.createElement('span');phase.textContent=task.phase||'等待中';
+    const detail=document.createElement('span');detail.textContent=task.episodes?(`episode ${task.episode}/${task.episodes} · ${task.percent||0}%`):(`${task.percent||0}%`);
+    progress.append(bar,phase,detail);section.append(progress);
+    let taskLog=null;
+    if(task.log){
+      taskLog=document.createElement('pre');taskLog.className='log';taskLog.dataset.taskName=task.name;taskLog.textContent=task.log;
+      section.append(taskLog)
+    }
+    root.append(section);
+    if(taskLog){
+      const previous=logScroll.get(task.name);
+      taskLog.scrollTop=previous?(previous.follow?taskLog.scrollHeight:previous.top):taskLog.scrollHeight;
+    }
+  }
+  window.scrollTo(0,pageScrollY);
+  if(job.error)$('#message').textContent=job.error;
+}
+async function watch(id){
+  if(polling)return;
+  polling=true;
+  try{
+    while(true){
+      const job=await request('/api/job?id='+encodeURIComponent(id));render(job);
+      if(['done','failed','stopped'].includes(job.state))break;
+      await new Promise(resolve=>setTimeout(resolve,1200));
+    }
+  }catch(error){$('#message').textContent=error.message}
+  finally{polling=false;activeJobId='';$('#start').disabled=false}
+}
+let outputTimer=0;$('#output').oninput=()=>{clearTimeout(outputTimer);outputTimer=setTimeout(()=>browse(),350)};
+$('#start').onclick=async()=>{
+  if(!chosen.size)return $('#message').textContent='请选择 HDF5 数据目录或 LeRobot 数据集';
+  if(!$('#output').value.trim())return $('#message').textContent='请输入输出根目录';
+  $('#start').disabled=true;
+  $('#message').textContent='正在创建转换任务…';
+  try{
+    const payload={
+      sources:[...chosen].map(([path,settings])=>({
+        path,dataset_name:settings.dataset_name,force_reconvert:settings.reconvert,kind:settings.kind
+      })),
+      output_path:$('#output').value.trim(), fps:$('#fps').value,
+      episode_workers:$('#episodeWorkers').value, nproc:$('#nproc').value, nthreads:$('#nthreads').value, robot_type:$('#robot').value,
+      coarse_prompt:$('#prompt').value, replace_state_with_action:$('#replace').checked,
+      save_original_state:$('#original').checked,
+      filter_with_lerobot:$('#filterWithLerobot').checked
+    };
+    if($('#trimEnabled').checked || $('#trimTail').checked){
+      if(!preview())throw Error('裁剪参数正在加载，请稍后再试');
+      payload.trim_static_prefix=$('#trimEnabled').checked;
+      payload.trim_static_suffix=$('#trimTail').checked;
+      payload.trim_options=preview().settings();
+    }
+    const result=await request('/api/convert',{
+      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)
+    });
+    activeJobId=result.job_id;
+    watch(result.job_id);
+  }catch(error){
+    $('#message').textContent=error.message;
+    $('#start').disabled=false;
+  }
+};
+$('#stop').onclick=async()=>{
+  if(!activeJobId)return;
+  $('#stop').disabled=true;
+  try{
+    await request('/api/stop',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({job_id:activeJobId})});
+    $('#message').textContent='正在停止转换…';
+  }catch(error){$('#message').textContent=error.message;$('#stop').disabled=false}
+};
+browse();
+</script>
+</html>

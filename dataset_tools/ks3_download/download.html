@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>KS3 原始数据下载</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f5f4;color:#183332;font:15px/1.55 "Source Sans 3","Noto Sans CJK SC",sans-serif}main{max-width:1270px;margin:auto;padding:30px 24px}header,.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header{justify-content:space-between;margin-bottom:20px}h1,h2,p{margin:0}h1{font-size:29px}h2{font-size:19px}small,.muted{color:#526a68;font-size:13px}.grid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:16px;align-items:start}section{background:white;border:1px solid #d1dfda;border-radius:12px;padding:19px}form,.results,.jobs{margin-top:16px}.results{border-block:1px solid #dce6e3;max-height:46vh;overflow:auto}.results label{display:flex;align-items:baseline;gap:9px;padding:9px 2px;border-bottom:1px solid #edf2f0;overflow-wrap:anywhere;cursor:pointer}.row{margin:10px 0}input,button,select{font:inherit}select{padding:4px;border:1px solid #b9cbc5;border-radius:5px}input[type=text]{width:100%;padding:10px;border:1px solid #adc3bc;border-radius:6px}input[type=checkbox],progress{accent-color:#087868}button{cursor:pointer;border:1px solid #b9cbc5;border-radius:6px;background:white;color:#20453d;padding:6px 12px}button.primary{background:#096654;color:white;border-color:#096654}button:disabled{opacity:.55;cursor:default}.job{border-top:1px solid #dce6e3;padding:12px 0;overflow-wrap:anywhere}.job b{font-size:14px}.job small{display:block}.job progress{width:100%;height:12px}.error{color:#a12d24}.path{overflow-wrap:anywhere}.toolbar{justify-content:space-between}
+dialog{width:min(800px,94vw);max-height:92vh;overflow:auto;border:1px solid #b9cbc5;border-radius:12px;padding:20px;color:inherit}dialog::backdrop{background:#17342e88}#speeds button[aria-pressed=true]{background:#096654;color:white}dialog video[hidden]{display:none}dialog video{display:block;width:100%;max-height:58vh;background:#162320}dialog select{display:block;max-width:100%;margin:8px 0}.result{display:flex;align-items:center;gap:10px;border-bottom:1px solid #edf2f0}.result label{flex:1;min-width:0;border:0}.result button{white-space:nowrap}.lerobot-status{min-width:110px;text-align:right;white-space:nowrap}.lerobot-status.available{color:#087868}.lerobot-status.missing{color:#a35418}.lerobot-status.unknown{color:#526a68}
+@media(max-width:800px){.grid{grid-template-columns:1fr}main{padding:15px}}
+</style>
+<main>
+<header><div><h1>KS3 原始数据下载</h1><small class="path">/astribot-data-production/data_production/trans_hdf5/</small></div><div class="row"><span id="catalog" class="muted">读取目录中…</span><button id="refresh">刷新目录</button></div></header>
+<div class="grid"><section><h2>查找任务</h2>
+<form id="searchForm"><label for="query">任务名或动作描述</label><input id="query" type="text" maxlength="500" placeholder="例如：叠碗、coffee step2、20261124">
+<div class="row"><button class="primary" id="search">搜索目录</button><label><input type="checkbox" id="agent" checked>使用 Agent 理解任务描述</label></div></form>
+<p id="searchInfo" class="muted" role="status"></p><div class="results" id="results"></div>
+<div class="row"><button id="more" hidden>更多结果</button><button id="all" disabled>选中当前显示</button><button id="clear" disabled>清空选择</button></div>
+<div class="row"><label>优先级 <select id="newPriority"><option value="high">高</option><option selected value="normal">普通</option><option value="low">低</option></select></label><button class="primary" id="enqueue" disabled>加入下载队列</button><span id="selected"></span></div>
+</section><section><div class="row toolbar"><h2>下载队列</h2><button id="pause" disabled>暂停队列</button></div>
+<small class="path" id="output"></small><div id="jobs" class="jobs"></div></section></div>
+<p id="notice" role="status" class="row"></p></main>
+<dialog id="previewDialog" aria-labelledby="previewHeading">
+<div class="row toolbar"><h2 id="previewHeading">视频预览</h2><button id="closePreview">关闭</button></div>
+<p class="path" id="previewTask"></p>
+<label>视频来源<select id="videoSource"><option value="videos" selected>KS3 现成视频（Videos/）</option><option value="hdf5">轨迹内的 HDF5 相机</option></select></label>
+<label id="clipLabel" hidden>选择视频<select id="clip"></select></label>
+<label id="cameraLabel" hidden>相机<select id="camera"></select></label>
+<video id="player" controls playsinline preload="auto" hidden></video>
+<div id="speeds" class="row" role="group" aria-label="播放速度">播放速度</div>
+<p id="previewStatus" class="muted" role="status"></p>
+</dialog>
+<script>
+const el=id=>document.getElementById(id);
+let names=[],limit=60,selected=new Set(),state=null,searching=false,adding=false,lerobotStatuses={},statusRequested=new Set();
+async function api(path,data){
+  const options=data===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)};
+  const res=await fetch('/api/'+path,options),body=await res.json();
+  if(!res.ok)throw Error(body.error||res.statusText);
+  return body;
+}
+function notice(text,error=false){el('notice').textContent=text;el('notice').className=error?'row error':'row';}
+function choices(){
+  el('selected').textContent='已选 '+selected.size+' 个数据集';
+  el('clear').disabled=!selected.size;el('enqueue').disabled=!selected.size||adding;
+}
+let previewVersion=0;
+const player=el('player'),dialog=el('previewDialog');
+function clearPlayer(){
+  player.pause();player.removeAttribute('src');player.load();player.hidden=true;
+}
+async function loadClip(changeCamera=false){
+  const version=++previewVersion;
+  clearPlayer();
+  el('previewStatus').textContent='正在准备视频…';
+  try{
+    const params={id:el('clip').value};
+    if(el('videoSource').value==='hdf5'){
+      if(!changeCamera){
+        el('cameraLabel').hidden=true;
+        el('previewStatus').textContent='正在读取轨迹的相机列表，云端轨迹首次需缓存 HDF5…';
+        const {cameras}=await api('cameras',params);
+        if(version!==previewVersion || !dialog.open)return;
+        if(!cameras.length){el('previewStatus').textContent='轨迹中没有 RGB 相机数据。';return;}
+        const previous=el('camera').value;
+        el('camera').replaceChildren(...cameras.map(c=>new Option(c,c)));
+        if(cameras.includes(previous))el('camera').value=previous;
+        el('cameraLabel').hidden=false;
+      }
+      params.camera=el('camera').value;
+      el('previewStatus').textContent='正在准备 '+params.camera+' 相机视频…';
+    }
+    const {url}=await api('preview',params);
+    if(version!==previewVersion || !dialog.open)return;
+    player.hidden=false;player.src=url;player.load();
+  }catch(err){if(version===previewVersion)el('previewStatus').textContent=err.message;}
+}
+async function openPreview(name){
+  const version=++previewVersion;
+  clearPlayer();el('cameraLabel').hidden=true;el('previewTask').textContent=name;el('clipLabel').hidden=true;
+  el('clip').replaceChildren();el('previewStatus').textContent='正在读取 KS3 视频列表…';
+  if(!dialog.open)dialog.showModal();
+  try{
+    const {clips}=await api('videos',{name,source:el('videoSource').value});
+    if(version!==previewVersion || !dialog.open)return;
+    if(!clips.length){el('previewStatus').textContent=el('videoSource').value==='hdf5'?'没有可预览的 HDF5 轨迹。':'此数据集的 Videos/ 目录中没有 MP4，可切换到 HDF5 相机预览。';return;}
+    el('clip').replaceChildren(...clips.map(c=>new Option(c.name+' · '+bytes(c.bytes)+(c.local?' · 本地':''),c.id)));
+    el('clipLabel').hidden=false;await loadClip();
+  }catch(err){if(version===previewVersion)el('previewStatus').textContent=err.message;}
+}
+function previewButton(name){
+  const btn=document.createElement('button');btn.type='button';btn.textContent='视频预览';
+  btn.onclick=()=>openPreview(name);return btn;
+}
+el('videoSource').onchange=()=>openPreview(el('previewTask').textContent);
+el('camera').onchange=()=>loadClip(true);
+for(const rate of [0.5,1,1.5,2,3,4]){
+  const btn=document.createElement('button');btn.type='button';btn.textContent=rate+'×';
+  btn.setAttribute('aria-pressed',String(rate===1));
+  btn.onclick=()=>{
+    player.defaultPlaybackRate=rate;player.playbackRate=rate;
+    for(const other of el('speeds').querySelectorAll('button'))other.setAttribute('aria-pressed',String(other===btn));
+  };
+  el('speeds').append(btn);
+}
+el('clip').onchange=()=>loadClip();el('closePreview').onclick=()=>dialog.close();
+dialog.onclose=()=>{++previewVersion;clearPlayer();};
+player.onloadeddata=()=>{el('previewStatus').textContent='';};
+player.onerror=()=>{if(player.hasAttribute('src'))el('previewStatus').textContent='此视频无法播放，请选择其他视频或检查浏览器的 MP4 编码支持。';};
+function drawResults(){
+  const list=el('results');list.replaceChildren();
+  const visible=names.slice(0,limit);
+  for(const name of visible){
+    const row=document.createElement('label'),check=document.createElement('input');check.type='checkbox';
+    check.checked=selected.has(name);check.onchange=()=>{if(check.checked)selected.add(name);else selected.delete(name);choices();};
+    row.append(check,document.createTextNode(name));
+    const status=document.createElement('small'),value=lerobotStatuses[name];status.className='lerobot-status';
+    status.textContent=value==='available'?'有 LeRobot 数据':value==='missing'?'无 LeRobot 数据':value==='unknown'?'状态未知':'查询中…';
+    status.classList.add(value==='available'?'available':value==='missing'?'missing':'unknown');
+    const item=document.createElement('div');item.className='result';item.append(row,status,previewButton(name));list.append(item);
+  }
+  el('more').hidden=names.length<=limit;el('all').disabled=!names.length;choices();
+  const pending=visible.filter(name=>!statusRequested.has(name));
+  if(pending.length){
+    pending.forEach(name=>statusRequested.add(name));
+    api('lerobot-status',{names:pending}).then(result=>{
+      Object.assign(lerobotStatuses,result.statuses);drawResults();
+    }).catch(()=>{
+      pending.forEach(name=>{lerobotStatuses[name]='unknown';});drawResults();
+    });
+  }
+}
+el('searchForm').onsubmit=async e=>{
+  e.preventDefault();if(searching)return;searching=true;el('search').disabled=true;
+  const query=el('query').value.trim(),agent=el('agent').checked;
+  el('searchInfo').textContent=agent&&query?'Agent 正在理解描述并匹配目录…':'正在匹配目录…';
+  try{
+    const result=await api('search',{query,agent});
+    names=result.names;limit=60;drawResults();
+    el('searchInfo').textContent=result.message+' · '+names.length+' 个候选'+(query?' · '+result.terms.join(' / '):'');
+  }catch(err){el('searchInfo').textContent=err.message;}finally{searching=false;el('search').disabled=!state?.count;}
+};
+el('more').onclick=()=>{limit+=60;drawResults();};
+el('all').onclick=()=>{names.slice(0,limit).forEach(n=>selected.add(n));drawResults();};
+el('clear').onclick=()=>{selected.clear();drawResults();};
+el('enqueue').onclick=async()=>{
+  adding=true;choices();const batch=[...selected];
+  try{const result=await api('enqueue',{names:batch,priority:el('newPriority').value});batch.forEach(n=>selected.delete(n));drawResults();notice('已新增 '+result.added+' 个下载任务，跳过 '+result.duplicates.length+' 个重复项');}
+  catch(err){notice(err.message,true);}finally{adding=false;choices();}
+};
+el('pause').onclick=async()=>{
+  try{await api(state.paused?'resume':'pause',{});await pollOnce();}
+  catch(err){notice(err.message,true);}
+};
+el('refresh').onclick=async()=>{
+  lerobotStatuses={};statusRequested.clear();drawResults();
+  try{await api('refresh',{});await pollOnce();}catch(err){notice(err.message,true);}
+};
+function bytes(n){if(n<1024)return n+' B';if(n<1048576)return (n/1024).toFixed(1)+' KiB';if(n<1073741824)return (n/1048576).toFixed(1)+' MiB';return (n/1073741824).toFixed(2)+' GiB';}
+function jobRow(job){
+  const row=document.createElement('div');row.className='job';
+  const name=document.createElement('b');name.textContent=job.name;
+  const msg=document.createElement('div');msg.textContent=state.paused&&job.state==='active'?'已暂停':job.message;
+  if(job.state==='failed')msg.className='error';
+  row.append(name,msg);
+  if(job.state==='active'){
+    const speed=document.createElement('small');
+    const estimate=job.progress_kind==='hdf5'?job.disk_mb_s:null;
+    const rate=state.paused?0:(job.speed_mb_s??estimate);
+    if(!state.paused && job.speed_mb_s==null && estimate!=null){
+      speed.textContent='下载速度（按落盘进度估算） '+rate.toFixed(2)+' MB/s';
+    }else{
+      speed.textContent='下载速度 '+(rate==null?'—':rate.toFixed(2))+' MB/s';
+    }
+    row.append(speed);
+  }
+  if(job.total){
+    const lerobot=job.progress_kind==='lerobot';
+    const pct=lerobot?job.received:(job.size?100*job.received/job.size:100*job.done/job.total);
+    const bar=document.createElement('progress');bar.max=100;bar.value=pct;
+    const detail=document.createElement('small');detail.textContent=lerobot?job.current+' · '+pct.toFixed(1)+'%':pct.toFixed(1)+'% · '+job.done+'/'+job.total+' 个文件已落盘 · '+bytes(job.received)+' / '+bytes(job.size);
+    row.append(bar,detail);
+    if(job.current&&job.state==='active'&&!lerobot){const file=document.createElement('small');file.textContent=job.current;row.append(file);}
+  }
+  const controls=document.createElement('div');controls.className='row';
+  async function change(action,extra={}){
+    try{
+      await api(action,{name:job.name,...extra});
+      await pollOnce();
+    }catch(err){notice(err.message,true);}
+  }
+  function button(label,action){
+    const btn=document.createElement('button');btn.textContent=label;
+    btn.onclick=()=>change(action);
+    controls.append(btn);
+  }
+  controls.append(previewButton(job.name));
+  if(job.state==='waiting'){
+    const label=document.createElement('label');label.textContent='优先级 ';
+    const select=el('newPriority').cloneNode(true);select.removeAttribute('id');select.value=job.priority;
+    select.onchange=()=>change('priority',{priority:select.value});
+    label.append(select);controls.append(label);
+  }
+  if(['active','waiting'].includes(job.state))button('停止','stop');
+  if(job.state==='done')button('重新核对','retry');
+  if(['failed','stopped'].includes(job.state))button('重新排队','retry');
+  button('移除','remove');
+  row.append(controls);
+  return row;
+}
+async function pollOnce(){
+  const prev=state;state=await api('state');
+  el('catalog').textContent=(state.loading?'正在同步 KS3 目录 · ':'')+state.count+' 个任务'+(state.catalog_error?' · '+state.catalog_error:'');
+  el('refresh').disabled=state.loading;el('search').disabled=searching||!state.count;
+  el('output').textContent='保存到 '+state.output;
+  el('pause').disabled=!state.paused&&!state.jobs.some(j=>['active','waiting'].includes(j.state));
+  el('pause').textContent=state.paused?'继续队列':'暂停队列';
+  const container=el('jobs');
+  const rows=new Map([...container.children].map(row=>[row.dataset.task,row]));
+  if(!rows.size)container.textContent='';
+  state.jobs.forEach((job,index)=>{
+    const signature=JSON.stringify([job,state.paused && job.state==='active']);
+    let row=rows.get(job.name);
+    if(!row || row.dataset.signature!==signature){
+      const next=jobRow(job);next.dataset.task=job.name;next.dataset.signature=signature;
+      if(row)row.replaceWith(next);
+      row=next;
+    }
+    if(container.children[index]!==row)container.insertBefore(row,container.children[index]||null);
+    rows.delete(job.name);
+  });
+  for(const obsolete of rows.values())obsolete.remove();
+  if(!state.jobs.length)el('jobs').textContent='队列为空';
+  if(prev)for(const job of state.jobs){
+    const old=prev.jobs.find(j=>j.name===job.name);
+    if(old?.state!==job.state&&['done','failed'].includes(job.state))notice(job.name+' · '+job.message,job.state==='failed');
+  }
+}
+async function poll(){try{await pollOnce();}catch(err){notice('连接下载服务失败 · '+err.message,true);}setTimeout(poll,900);}
+choices();poll();
+</script></html>

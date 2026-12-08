@@ -1,0 +1,431 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>数据复核</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:14px system-ui,sans-serif;color:#24312f;background:#f4f6f5}header{background:white;border-bottom:1px solid #d9e1de;padding:14px 20px;display:flex;align-items:center;gap:20px;flex-wrap:wrap}h1{font-size:19px;margin:0}a{color:#176d60}main{display:grid;grid-template-columns:280px minmax(0,1fr);height:calc(100vh - 57px)}aside{background:white;border-right:1px solid #d9e1de;display:flex;flex-direction:column;min-height:0}.filters{padding:14px;display:grid;gap:8px}input,select,button{font:inherit;border:1px solid #bcc9c4;border-radius:4px;padding:8px;background:white}input,select{width:100%}button{cursor:pointer}.list{overflow:auto;min-height:0}.row{width:100%;text-align:left;border:0;border-top:1px solid #edf0ee;border-radius:0;padding:10px 14px;display:flex;justify-content:space-between;gap:8px}.row:hover,.row.active{background:#e5f2ed}.row span{color:#64736d;font-size:12px}.content{overflow:auto;padding:16px 20px}.top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.top h2{font-size:18px;margin:0}.batch{overflow-wrap:anywhere;color:#61706a}.video{width:100%;max-width:1600px;aspect-ratio:16/9;background:#141918;display:block}.toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:12px 0}.toolbar select{width:auto}h3{font-size:16px;margin-top:24px}.actions{max-width:1600px;border-collapse:collapse;width:100%}.actions{font-size:18px;line-height:1.7}.actions td,.actions th{padding:12px;text-align:left;border-bottom:1px solid #dce4e0;vertical-align:top}.muted{color:#62736b}#error{color:#a22b25}@media(max-width:750px){main{height:auto;display:flex;flex-direction:column}aside{border-right:0}.list{max-height:250px}.content{padding:16px}.video{width:100%}}
+.video{max-width:none;height:auto;aspect-ratio:auto;object-fit:contain}
+
+#stagePanel{width:100%;margin:0}#stageBar{position:relative;width:100%;height:30px;overflow:hidden;border-radius:0 0 4px 4px;touch-action:none;cursor:pointer}#stageBands{display:flex;height:100%}#stageBands span{min-width:0;overflow:hidden;white-space:nowrap;text-align:center;line-height:30px;font-size:12px;color:#152825;box-shadow:inset -1px 0 #fff9}#stageCursor{position:absolute;top:0;bottom:0;width:3px;background:#182624;border:1px solid white;pointer-events:none;transform:translateX(-50%)}#stageSeek{position:absolute;inset:0;opacity:0;margin:0;width:100%;height:100%;cursor:pointer}#stageBar:focus-within{outline:2px solid #176d60}#stageMode{width:auto}#stageNow{font-variant-numeric:tabular-nums}
+#cutEditor{margin:12px 0;border:1px solid #ccd8d2;border-radius:5px}#cutEditor input{width:7em}#saveCuts:enabled{background:#176d60;color:white}
+.cutHandle{position:absolute;z-index:2;width:22px;height:16px;padding:0;transform:translateX(-50%);border:1px solid white;border-radius:4px;background:#174d43;color:white;line-height:12px;font-weight:bold;cursor:ew-resize;touch-action:none;user-select:none}
+#openHandle{top:0}#closeHandle{bottom:0}.cutHandle:focus-visible{outline:2px solid #e49032;outline-offset:-3px}
+#splitResults{margin:0 0 16px;border:1px solid #ccd8d2;border-radius:5px;background:white}#splitResults summary{padding:10px 12px;cursor:pointer;font-weight:600}#splitSummary{font-variant-numeric:tabular-nums}.splitTableWrap{max-height:340px;overflow:auto;padding:0 12px 12px}.splitTable{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}.splitTable th,.splitTable td{padding:6px 9px;border-bottom:1px solid #e5eae7;text-align:left;white-space:nowrap}.splitTable th{position:sticky;top:0;background:#f4f6f5}.splitStatus{color:#62736b}
+#qualityPanel{margin:12px 0;padding:10px 12px;border:1px solid #ccd8d2;border-radius:5px;background:white}#qualityPanel h3{margin:0 0 8px}#qualityChecks{margin:0;padding-left:22px}#qualityChecks li{padding:3px 0}.qualityPass{color:#176d60}.qualityFail{color:#a22b25}
+#datasetControls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}#datasetRoot{width:min(420px,70vw)}#datasetSelect{width:min(380px,70vw)}#datasetStatus{color:#61706a}
+#retreatPreview[hidden]{display:none}#retreatOption label{display:inline-flex;align-items:center;gap:7px;font-weight:600}#trimRetreat{width:18px;height:18px;accent-color:#176d60}
+#retreatOption:target{outline:3px solid #176d60;outline-offset:4px;background:#e5f2ed}
+#retreatMarker{position:absolute;top:0;bottom:0;width:4px;transform:translateX(-50%);background:#b23c16;box-shadow:0 0 0 1px white;pointer-events:none;z-index:1}
+</style></head>
+<body><header><h1>数据复核</h1><span id="total" class="muted"></span><div id="retreatOption"><label><input id="trimRetreat" type="checkbox" disabled>裁剪最后动作（双手开始回撤）</label> <span id="retreatHint" class="muted"></span></div><div id="datasetControls" hidden><input id="datasetRoot" type="text" aria-label="LeRobot 数据根目录" placeholder="输入 LeRobot 数据根目录"><button id="loadDatasetRoot" type="button">扫描路径</button><select id="datasetSelect" aria-label="选择 LeRobot 数据集"><option value="">选择数据集</option></select><button id="loadSplit" type="button">加载切分</button><button id="splitDataset" type="button">一键切分</button><output id="datasetStatus" aria-live="polite"></output></div><button hidden id="exportDataset">导出带 subtask 的 LeRobot</button><output id="exportStatus" aria-live="polite"></output><button hidden id="uploadDataset" type="button">上传到 KS3</button><output id="uploadStatus" aria-live="polite"></output></header><main>
+<aside><div class="filters"><input id="search" type="search" placeholder="搜索 batch 或 episode" aria-label="搜索 batch 或 episode"><select id="batch" aria-label="选择批次"><option value="">全部批次</option></select><select id="status" aria-label="选择复核状态"><option value="all">全部数据</option><option value="failed">标注失败</option><option value="approved">人工已通过</option><option value="relabel">需要重标</option><option value="review">待人工复核</option><option value="unflagged">未标记复核</option><option value="trash">垃圾箱</option></select><span id="count" class="muted"></span></div><div id="list" class="list"></div></aside>
+<section class="content"><div id="empty">正在加载数据...</div><details id="splitResults" open hidden><summary id="splitSummary">step2 自动切分结果</summary><div class="splitTableWrap"><table class="splitTable"><thead><tr><th>Episode</th><th>状态</th><th>完全打开</th><th>开始重新夹取</th><th>双手回撤起点</th></tr></thead><tbody id="splitRows"></tbody></table></div></details><div id="detail" hidden><div class="top"><h2 id="title"></h2><span id="review"></span></div><p id="batchname" class="batch"></p><p id="failure" role="status" hidden></p><section id="qualityPanel" hidden><h3>自动质检</h3><ul id="qualityChecks"></ul></section><video id="video" class="video" controls playsinline preload="metadata"></video><section id="stagePanel" hidden>
+  <div id="stageBar"><div id="stageBands"></div><i id="retreatMarker" hidden aria-hidden="true"></i><i id="stageCursor"></i><input id="stageSeek" type="range" min="0" step="1" value="0" aria-label="按帧跳转">
+    <button type="button" hidden class="cutHandle" id="openHandle" aria-label="拖动完全打开切点" title="拖动调整完全打开帧">↔</button>
+    <button type="button" hidden class="cutHandle" id="closeHandle" aria-label="拖动重新夹取切点" title="拖动调整重新夹取帧">↔</button></div>
+  <div class="toolbar"><select id="stageMode" aria-label="阶段条内容"></select><output id="stageNow"></output></div>
+<div class="toolbar" id="retreatPreview" hidden><output id="retreatStatus"></output><button type="button" id="seekRetreat" hidden>查看回撤起点</button></div>
+<fieldset id="cutEditor" hidden><legend id="cutLegend">人工调整切点</legend>
+<div class="toolbar"><label id="openLabel">完全打开帧 <input id="openFrame" type="number" min="0" step="1"></label><button data-use-frame="openFrame">用当前帧作为打开点</button>
+<label id="closeLabel">开始夹取帧 <input id="closeFrame" type="number" min="0" step="1"></label><button data-use-frame="closeFrame">用当前帧作为夹取点</button></div>
+<div class="toolbar"><button id="saveCuts">保存切点</button><button id="resetCuts">恢复自动值</button><output id="cutMessage" aria-live="polite"></output></div></fieldset>
+</section>
+<div class="toolbar"><label>播放速度 <select id="speed"><option value="1">1×</option><option value="2">2×</option><option value="5" selected>5×</option><option value="10">10×</option><option value="15">15×</option><option value="20">20×</option></select></label><button id="autoplay" type="button" aria-pressed="false">开启连续播放</button><button id="prev" type="button">上一条</button><button id="next" type="button">下一条</button><a id="json" target="_blank" rel="noopener">标注 JSON</a></div><div class="toolbar"><button id="approve" type="button">人工审核通过</button><button id="relabel" type="button">标记需要重标</button><button id="trash" type="button">移入垃圾箱</button><span id="error" role="status"></span></div><section id="gripperPlot" hidden></section><h3>阶段与子动作</h3><table class="actions"><thead><tr><th>时间</th><th>阶段</th><th>子动作</th></tr></thead><tbody id="actions"></tbody></table></div></section></main>
+<script>
+const $=s=>document.querySelector(s), roots={v2_8910_sample10:'/',v2_8910_sample10_round2:'/round2/',v2_8910_sample10_round3:'/round3/',v2_8910_remaining_all:'/remaining/'};
+let rows=[],reviews={},relabels={},trashed={},filtered=[],selected=null,request=0,autoplay=false;const video=$('#video');
+const colors = ['#cad3d5','#9ac8da','#efc794','#adc7b3','#cabada','#77c4aa','#9ebada','#e8b0a4','#b4cc97','#b5b2d4','#e3c798'];
+let trackData = null, animation = 0, scrubFrame = null, scrubPointer = null;
+function updateStage() {
+  if (!trackData) return;
+  const {frames, gripper_plot, stage_tracks} = trackData;
+  const time = video.currentTime;
+  const frame = scrubFrame ?? Math.min(frames-1, Math.floor(time * gripper_plot.fps + 1e-5));
+  const segment = stage_tracks[$('#stageMode').value].find(s => frame >= s.start && frame < s.end);
+  $('#stageCursor').style.left = Math.min(100, 100*time*gripper_plot.fps/frames)+'%';
+  $('#stageSeek').value = frame;
+  $('#stageNow').textContent = (video.readyState < 2 ? '正在准备原始视频　' : '') + (segment?.label || '')+'　·　'+time.toFixed(2)+' s　·　帧 '+frame;
+}
+function playStage() {
+  cancelAnimationFrame(animation);
+  updateStage();
+  if (trackData && !video.paused && !video.ended) animation = requestAnimationFrame(playStage);
+}
+for (const type of ['playing','pause','ended','timeupdate','seeking','seeked','loadedmetadata']) video.addEventListener(type, playStage);
+video.addEventListener('loadedmetadata', () => {
+  if (scrubFrame !== null && trackData) video.currentTime = scrubFrame/trackData.gripper_plot.fps;
+});
+video.addEventListener('seeked', () => { scrubFrame = null; playStage(); });
+video.addEventListener('error', () => { $('#error').textContent = '视频加载失败。请确认服务已重启，并检查浏览器兼容视频缓存权限。'; });
+video.addEventListener('loadeddata', () => { if ($('#error').textContent === '正在准备浏览器兼容视频…') $('#error').textContent = ''; });
+function drawStage() {
+  const bands = $('#stageBands');
+  bands.replaceChildren();
+  for (const s of trackData.stage_tracks[$('#stageMode').value]) {
+    const band = document.createElement('span');
+    band.style.width = (s.end-s.start)/trackData.frames*100+'%';
+    band.style.background = colors[s.color % colors.length];
+    band.textContent = s.label;
+    bands.append(band);
+  }
+  positionHandles();
+  updateStage();
+}
+function setStage(data) {
+  trackData = data?.stage_tracks ? data : null;
+  $('#stagePanel').hidden = !trackData;
+  $('#retreatMarker').hidden = true;
+  $('#retreatPreview').hidden = !trackData;
+  if (!trackData) return;
+  const key = cutTrackKey(trackData);
+  const cuts = cutValues(trackData);
+  const labels = trackData.stage_labels?.length === 3
+    ? trackData.stage_labels : ['2 · 压粉','3 · 布粉','4 · 安装手柄'];
+  const colors = [0,5,2];
+  const existingTrack = trackData.stage_tracks[key];
+  if (!Array.isArray(existingTrack) || existingTrack.length !== 3) {
+    trackData.stage_tracks[key] = [
+      {start:0,end:cuts[0],label:labels[0],color:colors[0]},
+      {start:cuts[0],end:cuts[1],label:labels[1],color:colors[1]},
+      {start:cuts[1],end:trackData.frames,label:labels[2],color:colors[2]},
+    ];
+  }
+  trackData.stage_labels = labels;
+  const exportTrack = trackData.stage_tracks['摩擦检测'];
+  if (exportTrack) labels.forEach((label,i) => { if (exportTrack[i]) exportTrack[i].label=label; });
+  const mode = $('#stageMode'), previous = mode.value;
+  mode.replaceChildren(...Object.keys(trackData.stage_tracks).map(name => new Option(name,name)));
+  const preferred = cutTrackKey(trackData);
+  mode.value = preferred in trackData.stage_tracks ? preferred :
+    previous in trackData.stage_tracks ? previous : Object.keys(trackData.stage_tracks)[0];
+  if (video.readyState < 2) $('#stageNow').title = '正在加载原始视频';
+  $('#stageSeek').max = trackData.frames-1;
+  drawStage();
+  updateRetreatPreview();
+  playStage();
+}
+function renderRetreatFrame() {
+  const frame = trackData?.retreat_frame;
+  const detected = Number.isInteger(frame);
+  const marker = $('#retreatMarker');
+  marker.hidden = !detected;
+  $('#seekRetreat').hidden = !detected;
+  if (!detected) {
+    $('#retreatStatus').textContent = '双手回撤起点：未检出';
+    return;
+  }
+  marker.style.left = 100 * frame / trackData.frames + '%';
+  const applicable = frame > trackData.stage_tracks[cutTrackKey()].at(-1).start;
+  const position = (frame / trackData.gripper_plot.fps).toFixed(3);
+  const description = !applicable ? '早于或等于重新夹取点，导出保留全长' :
+    $('#trimRetreat').checked ? `导出保留至帧 ${frame - 1}` : '';
+  $('#retreatStatus').textContent = `双手回撤起点 · 帧 ${frame} · ${position} s` + (description ? ' · ' + description : '');
+}
+async function updateRetreatPreview() {
+  const data = trackData;
+  if (!data) return;
+  if (!$('#trimRetreat').checked) {
+    $('#retreatPreview').hidden = true;
+    $('#retreatMarker').hidden = true;
+    $('#seekRetreat').hidden = true;
+    return;
+  }
+  if ($('#trimRetreat').disabled) {
+    $('#retreatStatus').textContent = $('#retreatHint').textContent;
+    $('#seekRetreat').hidden = true;
+    return;
+  }
+  if (data.retreat_frame !== undefined) { renderRetreatFrame(); return; }
+  $('#seekRetreat').hidden = true;
+  $('#retreatStatus').textContent = '正在检测双手回撤…';
+  try {
+    const response = await fetch(selected.annotation.replace(/annotation$/, 'retreat'));
+    const result = await responseJson(response);
+    if (!response.ok) throw Error(result.error || '双手回撤检测失败');
+    data.retreat_frame = result.retreat_frame;
+    const splitRow = document.querySelector(`#splitRows tr[data-episode="${selected.episode_index}"]`);
+    if (splitRow) {
+      splitRow.lastElementChild.textContent = Number.isInteger(result.retreat_frame)
+        ? `${(result.retreat_frame / data.gripper_plot.fps).toFixed(3)} s · 帧 ${result.retreat_frame}`
+        : '未检出';
+    }
+    if (trackData === data) renderRetreatFrame();
+  } catch (error) {
+    if (trackData === data) $('#retreatStatus').textContent = error.message;
+  }
+}
+$('#trimRetreat').onchange = updateRetreatPreview;
+$('#seekRetreat').onclick = () => { video.pause(); scrubTo(trackData.retreat_frame); };
+$('#stageMode').onchange = drawStage;
+function scrubTo(frame) {
+  if (!trackData) return;
+  scrubFrame = Math.max(0, Math.min(trackData.frames-1, Math.round(frame)));
+  $('#stageSeek').value = scrubFrame;
+  setAutoplay(false);
+  video.pause();
+  if (video.readyState >= 1) video.currentTime = scrubFrame/trackData.gripper_plot.fps;
+  updateStage();
+}
+$('#stageSeek').oninput = event => scrubTo(Number(event.target.value));
+$('#stageBar').addEventListener('pointerdown', event => {
+  if (!trackData || event.target.closest('.cutHandle') || (event.pointerType === 'mouse' && event.button !== 0)) return;
+  event.preventDefault();
+  scrubPointer = event.pointerId;
+  $('#stageBar').setPointerCapture(event.pointerId);
+  const bounds = $('#stageBar').getBoundingClientRect();
+  scrubTo((event.clientX-bounds.left)/bounds.width*(trackData.frames-1));
+});
+$('#stageBar').addEventListener('pointermove', event => {
+  if (!trackData || event.pointerId !== scrubPointer) return;
+  const bounds = $('#stageBar').getBoundingClientRect();
+  scrubTo((event.clientX-bounds.left)/bounds.width*(trackData.frames-1));
+});
+function stopScrubbing(event) {
+  if (event.pointerId === scrubPointer) scrubPointer = null;
+}
+$('#stageBar').addEventListener('pointerup', stopScrubbing);
+$('#stageBar').addEventListener('pointercancel', stopScrubbing);
+
+const drafts = new Map();
+const pendingSaves = new Set();
+const handles = [$('#openHandle'), $('#closeHandle')];
+function cutTrackKey(data=trackData) { return data?.cut_track || '摩擦检测'; }
+function cutCount() { return 2; }
+function cutValues(data=trackData) {
+  const manual = data?.manual_boundaries;
+  if (Array.isArray(manual?.boundary_indices)) return manual.boundary_indices;
+  const saved = manual || data?.selected_event;
+  if (saved && Number.isInteger(saved.open_boundary_index) && Number.isInteger(saved.regrasp_boundary_index)) {
+    return [saved.open_boundary_index, saved.regrasp_boundary_index];
+  }
+  return suggestedPair(data);
+}
+function positionHandles() {
+  const key = cutTrackKey(), track = trackData?.stage_tracks?.[key], count = cutCount();
+  handles.forEach((handle,index) => {
+    const visible = Boolean(track) && index < count && $('#stageMode').value === key;
+    handle.hidden = !visible;
+    if (visible) handle.style.left = 100*track[index+1].start/trackData.frames+'%';
+  });
+}
+handles.forEach((handle,index) => {
+  let drag = null;
+  const input = index ? $('#closeFrame') : $('#openFrame');
+  function preview(frame) {
+    const values = cutValues(), min = index ? values[index-1]+1 : 1;
+    const max = index+1 < values.length ? values[index+1]-1 : trackData.frames-1;
+    const next = Math.max(min,Math.min(max,frame));
+    $('#openFrame').value = values[0];
+    if (values.length > 1) $('#closeFrame').value = values[1];
+    input.value = next;
+    input.oninput();
+    if (video.readyState >= 1) video.currentTime = next/trackData.gripper_plot.fps;
+  }
+  handle.onpointerdown = event => {
+    if (event.button !== 0 || !event.isPrimary || pendingSaves.has(episodeKey())) return;
+    event.preventDefault(); handle.focus({preventScroll:true}); video.pause(); setAutoplay(false);
+    const values = cutValues();
+    drag = {id:event.pointerId,x:event.clientX,frame:values[index],data:trackData};
+    handle.setPointerCapture(event.pointerId); preview(drag.frame);
+  };
+  handle.onpointermove = event => {
+    if (!drag || drag.id !== event.pointerId || drag.data !== trackData) return;
+    preview(drag.frame+Math.round((event.clientX-drag.x)*trackData.frames/$('#stageBar').clientWidth));
+  };
+  handle.onlostpointercapture = () => { drag = null; };
+  handle.onkeydown = event => {
+    if (!['ArrowLeft','ArrowRight'].includes(event.key) || pendingSaves.has(episodeKey())) return;
+    event.preventDefault(); video.pause();
+    preview(cutValues()[index] + (event.key==='ArrowLeft' ? -1 : 1));
+  };
+});
+function episodeKey() { return selected.batch + ':' + selected.episode_index; }
+function suggestedPair(data) {
+  const cuts = data.suggested_cuts;
+  const count = cutCount(data);
+  if (Array.isArray(cuts) && cuts.length === count && cuts.every(Number.isInteger)) return cuts;
+  if (count === 1) return [Math.max(1,Math.min(data.frames-1,Math.floor(data.frames/2)))];
+  const opening = Math.max(1,Math.floor(data.frames/3));
+  return [opening,Math.min(data.frames-1,Math.max(opening+1,Math.floor(data.frames*2/3)))];
+}
+function showEditor(data) {
+  const key = cutTrackKey(data), editor = $('#cutEditor');
+  editor.hidden = !data?.stage_tracks?.[key] || data.frames < 3;
+  if (editor.hidden) return;
+  const values = drafts.get(episodeKey())?.values || cutValues(data);
+  $('#cutLegend').textContent = '人工调整 Step2 摩擦切点';
+  $('#openLabel').firstChild.textContent = '完全打开帧 ';
+  $('#closeLabel').hidden = false;
+  document.querySelector('[data-use-frame="closeFrame"]').hidden = false;
+  $('#openFrame').value = values[0];
+  $('#closeFrame').value = values[1] ?? '';
+  for (const id of ['#openFrame','#closeFrame']) $(id).max = data.frames-1;
+  refreshCuts();
+}
+function refreshCuts() {
+  const data = trackData, key = cutTrackKey(data), count = cutCount(data), baseline = cutValues(data);
+  const inputs = [$('#openFrame'),$('#closeFrame')];
+  const values = inputs.slice(0,count).map(input=>input.valueAsNumber);
+  const valid = values.every(Number.isInteger) && values[0] > 0 && values.at(-1) < data.frames
+    && values.every((value,index)=>index===0||values[index-1]<value);
+  const changed = values.some((value,index)=>value!==baseline[index]);
+  if (changed) drafts.set(episodeKey(),{values:inputs.slice(0,count).map(input=>input.value),
+    revision:drafts.get(episodeKey())?.revision ?? data.manual_boundaries?.revision ?? 0});
+  else drafts.delete(episodeKey());
+  $('#cutEditor').disabled = pendingSaves.has(episodeKey());
+  $('#saveCuts').disabled = !valid || !changed;
+  $('#cutMessage').textContent = !valid ? '请填写有效帧号，且切点须按时间递增。' :
+    changed ? '预览中 · 尚未保存' : data.manual_boundaries ? '已保存人工切点' :
+    data.selected_event ? '当前为自动检测切点' : '自动检测未确认，请人工设置切点';
+  const cuts = valid ? values : baseline, track = data.stage_tracks[key];
+  let start = 0;
+  for (let index=0; index<track.length; index++) {
+    track[index].start = start;
+    track[index].end = index<cuts.length ? cuts[index] : data.frames;
+    start = track[index].end;
+  }
+  drawStage();
+  if (data.retreat_frame !== undefined) renderRetreatFrame();
+  showGripperPlot({...data,selected_event:{open_boundary_index:cuts[0],regrasp_boundary_index:cuts[1]}});
+  const limits = [0,cuts[0],cuts[1],data.frames];
+  const actions = $('#actions');
+  actions.replaceChildren();
+  track.forEach((stage,index) => {
+    const tr=document.createElement('tr');
+    const values=[`${(limits[index]/data.gripper_plot.fps).toFixed(2)}–${(limits[index+1]/data.gripper_plot.fps).toFixed(2)} s`,index+2,stage.label];
+    for(const value of values){const td=document.createElement('td');td.textContent=value;tr.append(td)}
+    actions.append(tr);
+  });
+}
+for (const input of [$('#openFrame'),$('#closeFrame')]) input.oninput = () => {
+  setAutoplay(false);
+  $('#stageMode').value = cutTrackKey();
+  refreshCuts();
+};
+for (const btn of document.querySelectorAll('[data-use-frame]')) btn.onclick = () => {
+  if (video.readyState < 2) { $('#cutMessage').textContent='请等待视频加载完成'; return; }
+  video.pause();
+  const input = document.getElementById(btn.dataset.useFrame);
+  input.value = Math.min(trackData.frames-1, Math.floor(video.currentTime*trackData.gripper_plot.fps+1e-5));
+  input.oninput();
+};
+$('#resetCuts').onclick = () => {
+  const values = trackData.selected_event ? cutValues({...trackData,manual_boundaries:null}) : suggestedPair(trackData);
+  $('#openFrame').value=values[0]; $('#closeFrame').value=values[1] ?? ''; $('#openFrame').oninput();
+};
+$('#saveCuts').onclick = async () => {
+  const key = episodeKey(), row = selected, data = trackData, draft = drafts.get(key);
+  if (!draft || pendingSaves.has(key)) return;
+  pendingSaves.add(key);
+  $('#cutEditor').disabled = true;
+  try {
+    const response = await fetch('/api/boundaries',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({batch:row.batch,episode:row.episode_index,method:data.split_method||'step2',revision:draft.revision,
+        boundary_indices:draft.values.map(Number)})});
+    const result = await responseJson(response);
+    if (!response.ok) throw Error(result.error || '保存失败');
+    drafts.delete(key);
+    data.manual_boundaries = result;
+    if (selected === row && trackData) trackData.manual_boundaries = result;
+  } catch (error) {
+    if (selected === row) $('#error').textContent = error.message;
+  } finally {
+    pendingSaves.delete(key);
+    if (selected === row && trackData) showEditor(trackData);
+  }
+};
+window.addEventListener('beforeunload',event => { if (drafts.size) { event.preventDefault(); event.returnValue=''; } });
+
+function url(path){return path||''}
+async function responseJson(response){const text=await response.text();try{return JSON.parse(text)}catch{if(text.trimStart().startsWith('<'))throw Error(`服务端返回了 HTML 错误页（HTTP ${response.status}），请重启 coffee step2/serve.py 后刷新页面`);throw Error(`服务端返回了无效 JSON（HTTP ${response.status}）`)}}
+function state(r){const key=`${r.batch}:${r.episode_index}`;return trashed[key]?'垃圾箱':r.failed?'标注失败':relabels[key]?'需要重标':reviews[key]?'人工已通过':r.review_required?'待人工复核':'未标记复核'}
+function filter(){const query=$('#search').value.trim().toLowerCase(),batch=$('#batch').value,status=$('#status').value;filtered=rows.filter(r=>{const st=state(r),isTrash=st==='垃圾箱';return (!batch||r.batch===batch)&&(!query||`${r.batch} ${r.episode_index} ${String(r.episode_index).padStart(6,'0')}`.toLowerCase().includes(query))&&(status==='trash'?isTrash:!isTrash&&(status==='all'||status==='failed'&&r.failed||status==='approved'&&st==='人工已通过'||status==='relabel'&&st==='需要重标'||status==='review'&&st==='待人工复核'||status==='unflagged'&&st==='未标记复核'))});$('#count').textContent=`显示 ${filtered.length} / ${rows.length} 条`;renderList();if(!filtered.includes(selected)){if(filtered.length)open(filtered[0]);else{$('#detail').hidden=true;$('#empty').hidden=false;$('#empty').textContent='没有匹配的数据';video.pause()}}}
+function renderList(){const list=$('#list');list.replaceChildren();for(const r of filtered){const button=document.createElement('button');button.className='row'+(r===selected?' active':'');const label=document.createElement('strong');label.textContent=`${r.batch.slice(0,8)} · ${String(r.episode_index).padStart(6,'0')}`;const meta=document.createElement('span');meta.textContent=state(r);button.append(label,meta);button.onclick=()=>open(r);list.append(button)}}
+function showGripperPlot(data) {
+  const panel = $('#gripperPlot'), plot = data.gripper_plot, event = data.selected_event;
+  panel.replaceChildren();
+  panel.hidden = !(plot && event);
+  if (panel.hidden) return;
+  const heading = document.createElement('h3');
+  heading.textContent = '右夹爪摩擦区间';
+  const legend = document.createElement('p');
+  legend.textContent = '蓝线为 action，橙线为 original_state。绿色区间对应当前切点。'+(data.original_head_video?'':'视频字幕为历史标注。');
+  panel.append(heading, legend);
+  const first = event.open_boundary_index, last = event.regrasp_boundary_index;
+  const start = Math.max(0, first - Math.round(2 * plot.fps));
+  const end = Math.min(plot.action.length - 1, last + Math.round(2 * plot.fps));
+  const chart = document.createElement('canvas');
+  chart.width = 1000; chart.height = 140; chart.style.width = '100%';
+  const ctx = chart.getContext('2d');
+  const x = i => 36 + (i-start)/(end-start)*923, y = v => 109 - v*0.94;
+  ctx.fillStyle = '#e5f3e8'; ctx.fillRect(x(first),7,x(last)-x(first),103);
+  ctx.font = '14px system-ui'; ctx.fillStyle = '#374151';
+  for (const value of [0,50,100]) ctx.fillText(value,3,y(value)+4);
+  for (const [series,color] of [[plot.action,'#1666ac'],[plot.feedback,'#b65a14']]) {
+    ctx.strokeStyle = color; ctx.lineWidth = 1.8; ctx.beginPath();
+    for (let i=start; i<=end; i++) {
+      if (i===start) ctx.moveTo(x(i),y(series[i])); else ctx.lineTo(x(i),y(series[i]));
+    }
+    ctx.stroke();
+  }
+  panel.append(chart);
+  for (const [label,i] of [['完全打开指令',first],['开始重新夹取',last]]) {
+    ctx.strokeStyle = '#375c46'; ctx.beginPath(); ctx.moveTo(x(i),7); ctx.lineTo(x(i),111); ctx.stroke();
+    const sec = (i/plot.fps).toFixed(3);
+    ctx.fillText(sec+' s',x(i)-23,132);
+    const button = document.createElement('button');
+    button.textContent = label+' · '+sec+' s · 帧 '+i;
+    button.onclick = () => { video.pause(); video.currentTime = i/plot.fps; };
+    panel.append(button);
+  }
+}
+function showQualityChecks(data){const panel=$('#qualityPanel'),list=$('#qualityChecks');list.replaceChildren();panel.hidden=!Array.isArray(data.quality_checks)||!data.quality_checks.length;if(panel.hidden)return;for(const check of data.quality_checks){const item=document.createElement('li');item.className=check.passed?'qualityPass':'qualityFail';item.textContent=`${check.passed?'通过':'需复核'} · ${check.name}${check.detail?' · '+check.detail:''}`;list.append(item)}}
+async function open(r){setStage(null);$('#gripperPlot').hidden=true;selected=r;renderList();updateButtons();$('#empty').hidden=true;$('#detail').hidden=false;$('#title').textContent=`Episode ${String(r.episode_index).padStart(6,'0')}`;$('#batchname').textContent=r.batch;$('#review').textContent=state(r);$('#failure').hidden=!r.failed;$('#failure').textContent=r.failed?`标注失败${r.failed_step?'（'+r.failed_step+'）':''}：${r.error||'未提供错误原因'}`+(r.annotation_editable?'，仍可在下方手动调整切点并保存。':'，标注文件缺失，无法手动编辑。'):'';$('#qualityPanel').hidden=true;$('#json').hidden=!r.annotation;$('#json').href=url(r.annotation);video.pause();video.hidden=!r.video;if(r.video)video.src=url(r.video);else{video.removeAttribute('src');video.load();setAutoplay(false)};$('#error').textContent=r.video?'正在准备浏览器兼容视频…':'';applySpeed();if(autoplay&&r.video)video.play().catch(()=>{$('#error').textContent='播放受浏览器限制，请点击视频播放'});$('#actions').replaceChildren();const current=++request;if(!r.annotation)return;try{const res=await fetch(url(r.annotation));if(!res.ok)throw Error('HTTP '+res.status);const data=await res.json();if(current!==request)return;setStage(data);showGripperPlot(data);showQualityChecks(data);for(const action of data.actions||[]){const tr=document.createElement('tr');for(const value of [`${Number(action.start_sec).toFixed(2)}–${Number(action.end_sec).toFixed(2)} s`,action.stage_id??'—',action.action||'']){const td=document.createElement('td');td.textContent=value;tr.append(td)}$('#actions').append(tr)}showEditor(data)}catch(e){if(current===request)$('#error').textContent='标注加载失败：'+e.message}}
+function setAutoplay(enabled){autoplay=enabled;$('#autoplay').setAttribute('aria-pressed',String(enabled));$('#autoplay').textContent=enabled?'关闭连续播放':'开启连续播放'}
+async function mark(status){const row=selected;if(!row||status==='approved'&&row.failed)return;const key=`${row.batch}:${row.episode_index}`,current=state(row);if(status==='approved'&&current==='人工已通过'||status==='relabel'&&current==='需要重标')status='unreviewed';for(const b of [$('#approve'),$('#relabel')])b.disabled=true;try{const response=await fetch('/api/review',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({batch:row.batch,episode:row.episode_index,status,annotation:row.annotation})});if(!response.ok)throw Error(await response.text());delete reviews[key];delete relabels[key];if(status==='approved')reviews[key]=true;if(status==='relabel')relabels[key]=true;if(selected===row){$('#review').textContent=state(row);updateButtons()}filter()}catch(e){$('#error').textContent='保存失败：'+e.message}finally{for(const b of [$('#approve'),$('#relabel')])b.disabled=false}updateButtons()}
+function updateButtons(){$('#approve').disabled=Boolean(selected&&selected.failed);const st=selected&&state(selected);$('#approve').textContent=st==='人工已通过'?'撤销审核通过':'人工审核通过';$('#relabel').textContent=st==='需要重标'?'取消需要重标':'标记需要重标';$('#trash').textContent=st==='垃圾箱'?'恢复':'移入垃圾箱';$('#trash').disabled=!selected}
+async function loadSplitResults(){const panel=$('#splitResults'),body=$('#splitRows');body.replaceChildren();panel.hidden=true;try{const response=await fetch('/api/split-results'),records=await responseJson(response);if(!response.ok)throw Error(records.error||'切分结果加载失败');const resultRows=Array.isArray(records)?records:records.records;if(!Array.isArray(resultRows))throw Error('切分结果格式无效');const counts={};for(const record of resultRows){counts[record.state]=(counts[record.state]||0)+1}const detected=counts.detected||0,other=resultRows.length-detected;$('#splitSummary').textContent=`Step2 咖啡操作 · ${resultRows.length} 条 · 检测到切点 ${detected} 条${other?` · 无确认切点 ${other} 条`:''}`;for(const record of resultRows){const event=record.selected_event||{},tr=document.createElement('tr');tr.dataset.episode=record.episode;const values=[String(record.episode).padStart(6,'0'),record.state==='detected'?'已检测':record.state==='no_confirmed_event'?'无确认切点':record.state||'未知',Number.isFinite(event.open_boundary_sec)?`${event.open_boundary_sec.toFixed(3)} s · 帧 ${event.open_boundary_index}`:'—',Number.isFinite(event.regrasp_boundary_sec)?`${event.regrasp_boundary_sec.toFixed(3)} s · 帧 ${event.regrasp_boundary_index}`:'勾选后检测'];for(const value of values){const td=document.createElement('td');td.textContent=value;if(record.state!=='detected')td.className='splitStatus';tr.append(td)}tr.title='点击打开对应 episode 视频和自动质检';tr.style.cursor='pointer';tr.onclick=()=>{const item=window.reviewRows?.find(candidate=>candidate.episode_index===Number(record.episode));if(item)open(item)};body.append(tr)}panel.hidden=false}catch(error){console.info('step2 切分结果不可用',error.message)}}
+function setRetreatAvailability(data) {
+  const checkbox = $('#trimRetreat');
+  checkbox.disabled = !data.retreat_enabled;
+  if (checkbox.disabled) checkbox.checked = false;
+  $('#retreatHint').textContent = data.retreat_enabled === undefined ? '请重启 Step 2 服务以启用裁剪' :
+    checkbox.disabled ? '请在 Step 2 复核页加载本地数据集以启用裁剪' : '导出时生效';
+}
+async function loadReviewData(){const response=await fetch('/api/data');if(!response.ok)throw Error('数据加载失败');const data=await responseJson(response);setRetreatAvailability(data);$('#exportDataset').hidden=!data.export_enabled;$('#uploadDataset').hidden=!data.export_path;$('#datasetControls').hidden=!data.dataset_enabled;rows=data.rows;window.reviewRows=rows;reviews=data.reviews;relabels=data.relabels;trashed=data.trashed||{};document.title=data.title;document.querySelector('h1').textContent=data.title;if(data.dataset)$('#datasetStatus').textContent='当前数据集 '+data.dataset;if(data.export_path)$('#exportStatus').textContent='已导出 '+data.export_path;const batchSelect=$('#batch'),previous=batchSelect.value;batchSelect.replaceChildren(new Option('全部批次',''));for(const batch of [...new Set(rows.map(row=>row.batch))]){const option=new Option(batch,batch);batchSelect.append(option)}batchSelect.value=rows.some(row=>row.batch===previous)?previous:'';$('#total').textContent=`${rows.length} 条数据`;filter()}
+async function loadDatasets(){const response=await fetch('/api/datasets');if(!response.ok)throw Error('数据集列表加载失败');const result=await responseJson(response),select=$('#datasetSelect');$('#datasetRoot').value=result.root||'';select.replaceChildren(new Option(result.datasets.length?'选择数据集':'未找到 LeRobot 数据集',''));for(const dataset of result.datasets){const ready=dataset.step2_ready,label=`${dataset.name} · ${dataset.episodes} 条${ready?' · 已有切分':''}`,option=new Option(label,dataset.path);select.append(option)}if(result.datasets.length){const ready=result.datasets.find(dataset=>dataset.step2_ready),initial=ready||result.datasets[0];select.value=initial.path;if(ready)await activateDataset(ready.path)}else{$('#datasetStatus').textContent=`未找到数据集，请检查服务扫描目录：${result.root||'未配置'}`}}
+async function activateDataset(dataset,{runIfMissing=false,force=false}={}){const buttons=[$('#loadSplit'),$('#splitDataset')];buttons.forEach(button=>button.disabled=true);$('#datasetStatus').textContent=force?'正在重新运行 Step2 切分…':'正在加载已有 Step2 切分…';try{const response=await fetch('/api/split',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dataset,method:'step2',run_if_missing:runIfMissing,force})}),result=await responseJson(response);if(!response.ok)throw Error(result.error||'切分操作失败');await loadReviewData();await loadSplitResults();const detected=result.states.detected||0;$('#datasetStatus').textContent=`${result.dataset} · ${result.episodes} 条 · ${force?'已重新切分':result.reused?'已加载已有结果':'已完成切分'} · 检测到切点 ${detected} 条`}catch(error){$('#datasetStatus').textContent=error.message}finally{buttons.forEach(button=>button.disabled=false)}}
+async function setDatasetRoot(){const path=$('#datasetRoot').value.trim();if(!path){$('#datasetStatus').textContent='请输入服务端可访问的数据目录路径';return}$('#loadDatasetRoot').disabled=true;$('#datasetStatus').textContent='正在扫描数据路径…';try{const response=await fetch('/api/datasets-root',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path})}),result=await responseJson(response);if(!response.ok)throw Error(result.error||'数据路径扫描失败');await loadReviewData();await loadDatasets()}catch(error){$('#datasetStatus').textContent=error.message}finally{$('#loadDatasetRoot').disabled=false}}
+$('#loadDatasetRoot').onclick=setDatasetRoot;
+$('#loadSplit').onclick=()=>{const dataset=$('#datasetSelect').value;if(!dataset){$('#datasetStatus').textContent='请先选择 LeRobot 数据集';return}activateDataset(dataset)};
+$('#splitDataset').onclick=()=>{const dataset=$('#datasetSelect').value;if(!dataset){$('#datasetStatus').textContent='请先选择 LeRobot 数据集';return}activateDataset(dataset,{runIfMissing:true,force:true})};
+$('#datasetSelect').onchange=()=>{const selected=$('#datasetSelect').selectedOptions[0];if(selected?.textContent.includes('已有切分'))activateDataset($('#datasetSelect').value)};
+$('#approve').onclick=()=>mark('approved');$('#relabel').onclick=()=>mark('relabel');
+$('#trash').onclick=async()=>{if(!selected)return;const row=selected,key=`${row.batch}:${row.episode_index}`,moveToTrash=!trashed[key];$('#trash').disabled=true;try{const response=await fetch('/api/trash',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({batch:row.batch,episode:row.episode_index,status:moveToTrash?'trashed':'restored'})}),result=await responseJson(response);if(!response.ok)throw Error(result.error||'垃圾箱操作失败');if(moveToTrash)trashed[key]=result;else delete trashed[key];filter()}catch(error){$('#error').textContent=error.message}finally{$('#trash').disabled=false}};
+$('#autoplay').onclick=()=>{setAutoplay(!autoplay);if(autoplay)video.play().catch(()=>{$('#error').textContent='播放受浏览器限制，请点击视频播放'})};video.addEventListener('ended',async()=>{if(!autoplay||!selected)return;const row=selected,key=`${row.batch}:${row.episode_index}`,i=filtered.indexOf(row),next=i>=0?filtered[i+1]:null;if(!row.failed&&state(row)!=='需要重标'&&state(row)!=='人工已通过'&&state(row)!=='垃圾箱'){try{const response=await fetch('/api/review',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({batch:row.batch,episode:row.episode_index,status:'approved',annotation:row.annotation})});if(!response.ok)throw Error(await response.text());reviews[key]=true;if(selected===row){$('#review').textContent=state(row);updateButtons()}renderList()}catch(e){setAutoplay(false);$('#error').textContent='自动审核保存失败：'+e.message;return}}if(!autoplay||selected!==row)return;if(next)open(next);else setAutoplay(false)});
+function applySpeed(){const requested=Number($('#speed').value);for(const speed of [requested,16,10,5,2,1]){if(speed>requested)continue;try{video.playbackRate=speed;video.defaultPlaybackRate=speed;if(speed!==requested)$('#error').textContent=`浏览器不支持 ${requested}×，实际使用 ${speed}×`;return}catch(e){}}$('#error').textContent='浏览器不支持所选播放速度'}
+$('#speed').onchange=()=>{$('#error').textContent='';applySpeed()};$('#prev').onclick=()=>{const i=filtered.indexOf(selected);if(i>0)open(filtered[i-1])};$('#next').onclick=()=>{const i=filtered.indexOf(selected);if(i>=0&&i<filtered.length-1)open(filtered[i+1])};for(const el of [$('#search'),$('#batch'),$('#status')])el.addEventListener(el.tagName==='INPUT'?'input':'change',filter);
+$('#exportDataset').onclick = async () => {
+  if (drafts.size || pendingSaves.size) {
+    $('#exportStatus').textContent = '请先保存修改的切点，再导出。'; return;
+  }
+  const button = $('#exportDataset');
+  button.disabled = true;
+  $('#exportStatus').textContent = '正在生成数据集并逐条校验…';
+  try {
+    const trimRetreat = !$('#trimRetreat').disabled && $('#trimRetreat').checked;
+    const response = await fetch('/api/export', {method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({trim_retreat:trimRetreat})});
+    const report = await responseJson(response);
+    if (!response.ok) throw Error(report.error || '导出失败');
+    $('#uploadDataset').hidden = false;
+    $('#exportStatus').textContent = report.episodes+' 条 · '+report.frames+' 帧 · '+report.manual+' 条使用人工切点 · 垃圾箱跳过 '+(report.skipped_trashed||0)+' 条 · '+(trimRetreat?`回撤裁剪 ${report.trimmed_episodes} 条，共 ${report.trimmed_frames} 帧 · `:'')+report.path;
+  } catch(error) { $('#exportStatus').textContent = error.message; }
+  finally { button.disabled = false; }
+};
+let uploadTimer=null;
+async function refreshUploadStatus(){try{const response=await fetch('/api/upload-status'),status=await responseJson(response);if(!response.ok)throw Error(status.error||'上传状态读取失败');if(status.status==='running'){$('#uploadStatus').textContent=`正在上传 ${status.path} → ${status.destination}${status.output?.length?' · '+status.output.at(-1):''}`;return}if(status.status==='completed')$('#uploadStatus').textContent=`上传完成 · ${status.destination}`;else if(status.status==='failed')$('#uploadStatus').textContent=`上传失败 · ${status.error||''}`;else $('#uploadStatus').textContent=status.destination?`上次上传目标 ${status.destination}`:'';if(uploadTimer){clearInterval(uploadTimer);uploadTimer=null}}catch(error){$('#uploadStatus').textContent=error.message;if(uploadTimer){clearInterval(uploadTimer);uploadTimer=null}}}
+$('#uploadDataset').onclick=async()=>{const button=$('#uploadDataset');button.disabled=true;try{const response=await fetch('/api/upload',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}),result=await responseJson(response);if(!response.ok)throw Error(result.error||'无法开始上传');$('#uploadStatus').textContent=`正在上传 ${result.path} → ${result.destination}`;await refreshUploadStatus();if(!uploadTimer)uploadTimer=setInterval(refreshUploadStatus,2000)}catch(error){$('#uploadStatus').textContent=error.message}finally{button.disabled=false}};
+loadReviewData().then(async()=>{await loadDatasets();await loadSplitResults();await refreshUploadStatus()}).catch(error=>{$('#empty').textContent='加载失败：'+error.message});
+</script></body></html>

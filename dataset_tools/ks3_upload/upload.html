@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LeRobot 数据上传 · KS3</title>
+<style>
+:root{color-scheme:light;--ink:#1e2c28;--muted:#66756f;--line:#dce4e0;--paper:#fff;--canvas:#f4f6f4;--green:#176b50;--green-soft:#e4f2ec;--red:#a73b30;--amber:#8b641e}
+*{box-sizing:border-box}body{margin:0;background:var(--canvas);color:var(--ink);font:14px/1.5 system-ui,"Microsoft YaHei",sans-serif}main{max-width:1120px;margin:30px auto;padding:0 20px}header{display:flex;justify-content:space-between;align-items:end;gap:16px;border-bottom:1px solid var(--line);padding:0 0 18px}h1{font-size:24px;line-height:1.25;margin:0}.destination{color:var(--muted);overflow-wrap:anywhere;margin:7px 0 0}.connection{color:var(--green);white-space:nowrap}.toolbar{display:flex;align-items:center;gap:9px;flex-wrap:wrap;padding:15px 0}.toolbar .summary{color:var(--muted);margin-right:auto}button{font:inherit;border:1px solid #c6d2cc;background:#fff;color:var(--ink);padding:8px 12px;border-radius:5px;cursor:pointer}button:hover:not(:disabled){border-color:var(--green)}button:disabled{opacity:.48;cursor:default}.primary{background:var(--green);color:#fff;border-color:var(--green);font-weight:600}.primary:hover:not(:disabled){background:#10563f;color:#fff}.danger{color:var(--red)}.table-wrap{overflow-x:auto;background:var(--paper);border:1px solid var(--line);border-radius:5px}table{border-collapse:collapse;width:100%;min-width:700px}th,td{text-align:left;padding:10px 12px;border-bottom:1px solid #e9eeeb}th{background:#f8faf8;color:var(--muted);font-weight:600;font-size:12px}tbody tr:last-child td{border-bottom:0}td.name{max-width:0;width:60%;overflow-wrap:anywhere}.name-main{font-weight:600}.small{color:var(--muted);font-size:12px}.size{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}.checkcell{width:38px}.checkcell input{width:16px;height:16px;accent-color:var(--green)}.state{white-space:nowrap;color:var(--muted)}.state[data-state=running]{color:var(--amber)}.state[data-state=done]{color:var(--green)}.state[data-state=failed]{color:var(--red)}.job{display:none;margin-top:20px;border-top:1px solid var(--line);padding-top:16px}.jobtop{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px}.jobtop strong{margin-right:auto}.overall{height:7px;width:100%;accent-color:var(--green)}.task{padding:12px 0;border-bottom:1px solid var(--line)}.taskhead{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.taskhead strong{overflow-wrap:anywhere}.taskhead span{color:var(--muted);margin-left:auto;white-space:nowrap}.task progress{width:100%;height:8px;margin:9px 0 2px;accent-color:var(--green)}.phase{font-size:12px;color:var(--muted)}.log{margin:9px 0 0;padding:10px;max-height:210px;overflow:auto;background:#202c28;color:#e1ebe6;border-radius:4px;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.45 ui-monospace,monospace}.empty{padding:32px;text-align:center;color:var(--muted)}@media(max-width:650px){main{margin:18px auto;padding:0 12px}header{align-items:start;flex-direction:column;gap:7px}.connection{font-size:12px}.toolbar{padding:12px 0}.toolbar .summary{width:100%}.jobtop strong{width:100%}}
+</style>
+<main>
+  <header>
+    <div>
+      <h1>LeRobot 数据上传</h1>
+      <p id="destination" class="destination">正在读取 KS3 目标…</p>
+    </div>
+    <span class="connection">KS3 已配置</span>
+  </header>
+  <div class="toolbar">
+    <span id="summary" class="summary">正在扫描本地数据集…</span>
+    <button id="selectAll" type="button">全选</button>
+    <button id="selectNone" type="button">清空</button>
+    <button id="start" class="primary" type="button" disabled>开始上传</button>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th class="checkcell"><input id="all" type="checkbox" aria-label="全选数据集"></th><th>数据集</th><th class="size">文件</th><th class="size">大小</th><th>状态</th></tr></thead>
+      <tbody id="datasets"><tr><td colspan="5" class="empty">正在扫描本地数据集…</td></tr></tbody>
+    </table>
+  </div>
+  <section id="job" class="job" aria-live="polite">
+    <div class="jobtop"><strong id="jobTitle">上传队列</strong><button id="stop" class="danger" type="button" hidden>停止队列</button></div>
+    <progress id="overall" class="overall" max="100" value="0"></progress>
+    <div id="tasks"></div>
+  </section>
+</main>
+<script>
+const $=selector=>document.querySelector(selector);let catalog=[],jobId='',pollTimer=0;
+const states={queued:'排队中',running:'上传中',done:'已完成',failed:'失败',stopped:'已停止'};
+function formatBytes(bytes){if(bytes<1000)return `${bytes} B`;const units=['KB','MB','GB','TB'];let value=bytes/1000,index=0;while(value>=1000&&index<units.length-1){value/=1000;index++}return `${value.toFixed(value>=10?1:2)} ${units[index]}`}
+async function request(url,options){const response=await fetch(url,options);const body=await response.json();if(!response.ok)throw Error(body.error||`请求失败 ${response.status}`);return body}
+function selected(){return [...document.querySelectorAll('input[data-name]:checked')].map(input=>input.dataset.name)}
+function updateSelection(){const names=selected(),bytes=catalog.filter(item=>names.includes(item.name)).reduce((sum,item)=>sum+item.bytes,0);$('#summary').textContent=`已选 ${names.length} 个数据集 · ${formatBytes(bytes)}`;$('#start').disabled=!names.length||Boolean(jobId);$('#all').checked=Boolean(catalog.length)&&names.length===catalog.length;$('#all').indeterminate=names.length>0&&names.length<catalog.length}
+function renderCatalog(){const body=$('#datasets');body.replaceChildren();if(!catalog.length){body.innerHTML='<tr><td colspan="5" class="empty">数据目录下没有可上传的文件夹</td></tr>';updateSelection();return}for(const item of catalog){const row=document.createElement('tr');const checkCell=document.createElement('td');checkCell.className='checkcell';const checkbox=document.createElement('input');checkbox.type='checkbox';checkbox.dataset.name=item.name;checkbox.checked=item.default;checkbox.onchange=updateSelection;checkCell.append(checkbox);const nameCell=document.createElement('td');nameCell.className='name';const title=document.createElement('div');title.className='name-main';title.textContent=item.name;const hint=document.createElement('div');hint.className='small';hint.textContent='目标路径保留此目录名';nameCell.append(title,hint);const files=document.createElement('td');files.className='size';files.textContent=item.files.toLocaleString();const size=document.createElement('td');size.className='size';size.textContent=formatBytes(item.bytes);const state=document.createElement('td');state.className='state';state.dataset.state='';state.textContent='待上传';row.append(checkCell,nameCell,files,size,state);body.append(row)}updateSelection()}
+function renderJob(job){
+  $('#job').style.display='block';
+  const terminal=['done','failed','stopped'].includes(job.state);
+  const labels={running:'运行中',done:'全部完成',failed:'有失败项',stopped:'已停止'};
+  $('#jobTitle').textContent=`上传队列 · ${job.current}/${job.total} · ${labels[job.state]||'准备中'}`;
+  $('#stop').hidden=terminal;
+  $('#stop').disabled=job.state==='stopping';
+  const complete=job.tasks.filter(task=>['done','failed','stopped'].includes(task.state)).length;
+  $('#overall').value=job.total?Math.round(complete/job.total*100):0;
+  const root=$('#tasks');
+  if(root.dataset.job!==job.id){
+    root.replaceChildren();
+    root.dataset.job=job.id;
+  }
+  job.tasks.forEach((task,index)=>{
+    let section=root.children[index];
+    if(!section){
+      section=document.createElement('section');
+      section.className='task';
+      section.innerHTML='<div class="taskhead"><strong></strong><span></span></div><progress max="100"></progress><div class="phase"></div><pre class="log" hidden></pre>';
+      section.querySelector('strong').textContent=task.name;
+      root.append(section);
+    }
+    section.querySelector('.taskhead span').textContent=states[task.state]||task.state;
+    section.querySelector('progress').value=task.percent||0;
+    const parts=[task.phase||'等待上传',Number(task.percent||0).toFixed(1)+'%'];
+    if(task.state==='running'){
+      const speed=task.speed_mb_s==null?'—':task.speed_mb_s.toFixed(2);
+      parts.push('上传速度 '+speed+' MB/s');
+    }
+    section.querySelector('.phase').textContent=parts.join(' · ');
+    const log=section.querySelector('.log');
+    if(task.log && log.textContent!==task.log){
+      const follow=log.hidden || log.scrollHeight-log.clientHeight-log.scrollTop<=2;
+      const top=log.scrollTop;
+      log.hidden=false;
+      log.textContent=task.log;
+      log.scrollTop=follow?log.scrollHeight:top;
+    }
+    const catalogRow=[...document.querySelectorAll('input[data-name]')].find(input=>input.dataset.name===task.name)?.closest('tr');
+    if(catalogRow){
+      const status=catalogRow.querySelector('.state');
+      status.dataset.state=task.state;
+      status.textContent=states[task.state]||task.state;
+    }
+  });
+  if(terminal){jobId='';$('#start').disabled=!selected().length}
+}
+async function poll(){if(!jobId)return;try{const job=await request(`/api/job?id=${encodeURIComponent(jobId)}`);renderJob(job);if(!['done','failed','stopped'].includes(job.state))pollTimer=setTimeout(poll,1200);else jobId=''}catch(error){$('#jobTitle').textContent=error.message;pollTimer=setTimeout(poll,2500)}}
+async function load(){try{const result=await request('/api/catalog');catalog=result.datasets;$('#destination').textContent=result.destination;renderCatalog()}catch(error){$('#datasets').innerHTML=`<tr><td colspan="5" class="empty">${error.message}</td></tr>`;$('#summary').textContent='无法读取数据集'}}
+$('#all').onchange=event=>{document.querySelectorAll('input[data-name]').forEach(input=>input.checked=event.target.checked);updateSelection()};$('#selectAll').onclick=()=>{$('#all').checked=true;$('#all').dispatchEvent(new Event('change'))};$('#selectNone').onclick=()=>{$('#all').checked=false;$('#all').dispatchEvent(new Event('change'))};
+$('#start').onclick=async()=>{const names=selected();if(!names.length)return;$('#start').disabled=true;try{const result=await request('/api/upload',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({datasets:names})});jobId=result.job_id;poll()}catch(error){$('#summary').textContent=error.message;$('#start').disabled=false}};
+$('#stop').onclick=async()=>{if(!jobId)return;$('#stop').disabled=true;try{await request('/api/stop',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({job_id:jobId})})}catch(error){$('#jobTitle').textContent=error.message;$('#stop').disabled=false}};
+load();
+</script>
+</html>

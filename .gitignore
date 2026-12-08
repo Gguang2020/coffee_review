@@ -1,0 +1,18 @@
+# Local datasets and generated artifacts
+data/
+logs/
+temp/
+ks3util_output/
+__pycache__/
+*.py[cod]
+*.log
+*.lock
+
+# Local review and conversion caches
+**/.cache/
+**/review_state/
+**/exports/
+*.annotation.json
+
+# KS3 transfer checkpoints
+dataset_tools/.ks3util_checkpoint/

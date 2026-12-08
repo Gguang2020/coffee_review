@@ -1,0 +1,392 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>静止帧裁剪复核</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6f5;color:#172e35;font:15px Inter,"Noto Sans CJK SC",sans-serif}main{max-width:1280px;margin:auto;padding:24px}
+header,.row{display:flex;align-items:center;gap:14px;flex-wrap:wrap}header{justify-content:space-between;margin-bottom:20px}h1{font-size:26px;margin:0}h2{font-size:18px;margin:0 0 14px}
+.layout{display:grid;grid-template-columns:300px minmax(0,1fr);gap:16px;align-items:start}.card{background:white;border:1px solid #d7e0de;border-radius:12px;padding:18px;margin-bottom:16px}
+fieldset{border:0;padding:0;margin:0 0 18px}legend{font-weight:650;margin-bottom:8px}label{display:block;color:#344c55}.field{display:flex;justify-content:space-between;align-items:center;margin:6px 0}
+input,select,button{font:inherit;color:inherit;border:1px solid #b8c7c5;border-radius:5px;padding:5px;background:white;max-width:100%}input[type=number]{width:84px}button{cursor:pointer}button:hover{background:#edf6f2}
+#episode{width:min(560px,80vw)}#report{font-size:17px;font-weight:600;color:#086855;margin:8px 0}.small,figcaption{font-size:13px;color:#51646a}.legend{display:flex;gap:15px;flex-wrap:wrap}.legend span:before{content:"";display:inline-block;width:13px;height:3px;margin-right:5px;vertical-align:middle;background:var(--c)}
+canvas{width:100%;height:235px;display:block;cursor:crosshair}.photos{display:grid;grid-template-columns:1fr 1fr;gap:12px}figure{margin:0}img,.empty{width:100%;aspect-ratio:16/9;object-fit:contain;background:#eaf0ef;border-radius:6px}.empty{display:grid;place-items:center}.empty[hidden],img[hidden]{display:none}figcaption{margin-top:4px}
+#statsTable{border-collapse:collapse;width:100%;margin-top:10px;font-variant-numeric:tabular-nums}
+#statsTable th,#statsTable td{text-align:right;padding:6px;border-bottom:1px solid #e5eae9}
+#statsTable th:first-child{text-align:left}
+#sideSelector[hidden]{display:none}
+#frame{flex:1;min-width:80px;accent-color:#127363}.row{margin:9px 0}#error{color:#a33520}#error:empty{display:none}
+body.lerobot-input main{max-width:900px;padding:12px}body.lerobot-input header label,body.lerobot-input .layout>section{display:none}body.lerobot-input .layout{display:block}#lerobotNote{display:none;color:#176a57;background:#edf7f2;border-radius:7px;padding:10px;margin:12px 0}body.lerobot-input #lerobotNote{display:block}
+@media(max-width:760px){main{padding:12px}.layout{grid-template-columns:1fr}.card{margin-bottom:8px}header{gap:8px}.photos{gap:5px}}
+</style>
+<main>
+<header><h1>静止帧裁剪复核</h1><label>轨迹 <select id="episode"></select></label></header>
+<div class="layout"><aside class="card">
+<h2>运动判定</h2>
+<label id="sideSelector" hidden>查看切点 <select id="side"><option value="head">开头</option><option value="tail">结尾</option></select></label>
+<form id="settings">
+<div id="thresholds"></div>
+<label class="field">条件组合<select name="rule"><option value="either">任一项达标</option><option value="both">两项同时达标</option></select></label>
+<label class="field">连续达标帧数<input name="sustain" type="number" min="1" step="1" required></label>
+<label class="field">切点外保留帧数<input name="keep_before" type="number" min="0" step="1" required></label>
+</form><p class="small">每项取各部位平移、旋转及夹爪变化与对应阈值之比的最大值。比值达到 1 即达标。距离所选端点不足 3 帧时，以该端点为参照。</p><p id="lerobotNote">LeRobot 输入会直接使用 Parquet 中的状态字段检测开头和结尾静止帧。预览曲线仅支持 HDF5 输入。</p>
+</aside><section>
+<div id="error" role="alert"></div>
+<div class="card"><h2 id="statsTitle">开头静止帧统计</h2>
+<div class="small" id="statsStatus" role="status"></div>
+<table id="statsTable" hidden><thead><tr><th>每条轨迹</th><th>最小值</th><th>中位数</th><th>最大值</th></tr></thead>
+<tbody><tr><th scope="row" id="staticRow">开头静止帧数</th><td></td><td></td><td></td></tr>
+<tr><th scope="row">实际裁去帧数</th><td></td><td></td><td></td></tr></tbody></table></div>
+<div class="card"><h2>运动轨迹</h2><div id="report" aria-live="polite">正在读取轨迹…</div>
+<div id="triggers" class="small" aria-live="polite"></div>
+<div class="row small"><label>显示范围 <select id="range"><option value="cut">切点附近</option><option value="all">整条轨迹</option></select></label><span>横轴为原始帧号，点击曲线可定位画面。</span></div>
+<canvas id="plot" aria-label="运动曲线与裁剪区间"></canvas>
+<div class="legend small"><span style="--c:#3367a0" id="baseLegend">相对首帧</span><span style="--c:#bd7432" id="stepLegend">相对 3 帧前</span><span style="--c:#d8dedd">裁剪区间</span><span style="--c:#007c65" id="cutLegend">首个保留帧</span></div>
+</div>
+<div class="card"><div class="row"><h2 style="margin:0">相机画面</h2><label>视角 <select id="camera"></select></label><span id="photoStatus" class="small"></span><button id="retryPhotos" type="button" hidden>重新预载</button></div>
+<div class="photos"><figure><img id="before" alt="裁剪区最后一帧" hidden><div id="beforeBlank" class="empty">—</div><figcaption id="beforeLabel"></figcaption></figure>
+<figure><img id="current" alt="选中帧的相机画面" hidden><div id="currentBlank" class="empty">—</div><figcaption id="currentLabel"></figcaption></figure></div>
+<div class="row"><label for="frame">查看帧</label><input id="frame" type="range" min="0" max="0" value="0"><button id="returnCut" type="button">回到切点</button></div>
+</div></section></div></main>
+<script>
+const el = id => document.getElementById(id);
+const form = el('settings');
+const inputs = [['translation_mm','平移（mm）'],['rotation_deg','旋转（°）'],['gripper_delta','夹爪（原始单位）']];
+for (const [prefix,title] of [['','相对起始帧'],['step_','相对 3 帧前']]) {
+  const group = document.createElement('fieldset');
+  const legend = document.createElement('legend'); legend.textContent=title; group.append(legend);
+  for (const [name,caption] of inputs) {
+    const label=document.createElement('label'); label.className='field'; label.textContent=caption;
+    const input=document.createElement('input'); input.type='number'; input.step='any'; input.min='0'; input.required=true;
+    input.name=prefix+name; label.append(input); group.append(label);
+  }
+  el('thresholds').append(group);
+}
+let bothEnds=false;
+function tailView(){return el('side').value==='tail';}
+function analysisQuery(){
+  const query=new URLSearchParams(new FormData(form));
+  query.set('side',el('side').value);
+  query.set('both_ends',bothEnds?'1':'0');
+  return query;
+}
+function refreshSide(){
+  const tail=tailView(), side=tail?'结尾':'开头';
+  const titles=form.querySelectorAll('legend');
+  titles[0].textContent=tail?'相对末帧':'相对起始帧';
+  titles[1].textContent=tail?'相对 3 帧后':'相对 3 帧前';
+  el('baseLegend').textContent=titles[0].textContent;
+  el('stepLegend').textContent=titles[1].textContent;
+  el('cutLegend').textContent=tail?'最后保留帧':'首个保留帧';
+  el('statsTitle').textContent=side+'静止帧统计';
+  el('staticRow').textContent=side+'静止帧数';
+  queueAnalysis();queueStats();
+}
+el('side').onchange=refreshSide;
+let data=null, timer, version=0, bounds;
+async function json(url) {
+  const res=await fetch(url), body=await res.json();
+  if (!res.ok) throw Error(body.error || res.statusText);
+  return body;
+}
+function clearView(message) {
+  if(photoCache && photoCache.episode!==el('episode').value)releasePhotos();
+  data=null; el('report').textContent=message; el('triggers').replaceChildren(); draw();
+  for (const key of ['before','current']) setImage(key,null,'—');
+  el('beforeLabel').textContent=''; el('currentLabel').textContent='';
+}
+function showTriggers(result, sustain) {
+  const box=el('triggers');
+  box.replaceChildren();
+  if(result.onset===null)return;
+  const title=document.createElement('strong');
+  const end=result.onset+(tailView()?-1:1)*(sustain-1);
+  title.textContent='触发条件 · 连续达标区间 #'+result.onset+' 至 #'+end;
+  box.append(title);
+  const parts={arm_left:'左臂',arm_right:'右臂',gripper_left:'左夹爪',gripper_right:'右夹爪',
+               head:'头部',torso:'躯干',chassis:'底盘'};
+  const metrics={translation:['平移',' mm'],rotation:['旋转','°'],gripper:['开合','']};
+  const number=v=>Number(v.toPrecision(4));
+  result.triggers.forEach(({hits,active_frames},index)=>{
+    const row=document.createElement('div');
+    row.style.borderLeft='3px solid '+['#3367a0','#bd7432'][index];
+    row.style.paddingLeft='8px'; row.style.margin='6px 0';
+    const readings=hits.map(hit=>{
+      const part=parts[hit.part.replace(/^astribot_/,'')] || hit.part;
+      const [motion,unit]=metrics[hit.metric];
+      return part+motion+' '+number(hit.value)+unit+' ≥ '+number(hit.threshold)+unit;
+    });
+    const condition=[el('baseLegend').textContent,el('stepLegend').textContent][index];
+    row.textContent=condition+'（'+active_frames+'/'+sustain+' 帧达标） · #'+result.onset+' '+
+      (readings.join('，') || '未达标');
+    box.append(row);
+  });
+}
+let statsSource='', statsKey=null, statsStream=null, lerobotInput=false;
+function queueStats() {
+  const query=analysisQuery();
+  const embedded=location.pathname==='/trim-review';
+  if(embedded)query.set('source',statsSource);
+  const valid=form.checkValidity() && [...form.querySelectorAll('[step=any]')].every(input=>input.valueAsNumber>0);
+  const key=(embedded && !statsSource) || !valid ? '' : query.toString();
+  if(key===statsKey)return;
+  statsKey=key;
+  statsStream?.close();
+  statsStream=null;
+  const episodes=el('episode');
+  const previousEpisode=episodes.value;
+  if(embedded){
+    episodes.replaceChildren();
+    queueAnalysis();
+    if(key)el('report').textContent='正在按当前参数选取极值轨迹…';
+  }
+  el('statsTable').hidden=true;
+  if(!key){
+    if(embedded && lerobotInput){el('statsStatus').textContent='静止检测将直接使用所选 LeRobot 数据集的 Parquet 状态字段。';return;}
+    el('statsStatus').textContent=valid?'请选择数据目录。':'请填写有效的裁剪参数。';return;
+  }
+  el('statsStatus').textContent='正在统计目录内所有轨迹…';
+  const stream=new EventSource('/api/prefix-stats?'+query);
+  statsStream=stream;
+  stream.onmessage=event=>{
+    if(stream!==statsStream)return;
+    const stats=JSON.parse(event.data);
+    const processed=stats.episodes+stats.failed;
+    const complete=processed===stats.total;
+    const notes=[(complete?'统计完成':'计算中')+' · '+processed+' / '+stats.total+' 条轨迹'];
+    if(stats.no_motion)notes.push(stats.no_motion+' 条未检测到持续运动，按全长计入静止帧，裁去 0 帧');
+    if(stats.failed)notes.push(stats.failed+' 条读取或检测失败，已排除');
+    el('statsStatus').textContent=notes.join(' · ');
+    if(complete){
+      stream.close();
+      if(embedded){
+        const labels={static_min:'静止最少',static_max:'静止最多',cut_min:'裁去最少',cut_max:'裁去最多'};
+        for(const sample of stats.samples){
+          const tags=sample.roles.map(role=>labels[role]).join('、');
+          const name=sample.path.split('/').pop();
+          const label=(tags ? tags+' · ' : '')+name+'（静止 '+sample.static+' 帧，裁去 '+sample.cut+' 帧）';
+          episodes.add(new Option(label,sample.path));
+        }
+        if([...episodes.options].some(option=>option.value===previousEpisode))episodes.value=previousEpisode;
+        queueAnalysis();
+        if(!episodes.length)el('report').textContent='没有可预览的有效轨迹。';
+      }
+    }
+    if(!stats.episodes)return;
+    const rows=el('statsTable').tBodies[0].rows;
+    [stats.static,stats.cut].forEach((summary,index)=>{
+      ['min','median','max'].forEach((metric,i)=>{rows[index].cells[i+1].textContent=summary[metric];});
+    });
+    el('statsTable').hidden=false;
+  };
+  stream.onerror=()=>{
+    stream.close();
+    if(stream!==statsStream)return;
+    statsKey=null;
+    el('statsStatus').textContent='统计中断，请检查数据目录或重新调整参数。';
+  };
+}
+function queueAnalysis() {
+  const id=++version;
+  clearTimeout(timer); el('error').textContent='';
+  if(lerobotInput){clearView('LeRobot 输入使用 Parquet 状态数据执行静止检测。');return;}
+  if (!form.checkValidity() || [...form.querySelectorAll('[step=any]')].some(input=>input.valueAsNumber<=0)) {
+    clearView('请填写有效阈值（大于 0）和帧数。'); return;
+  }
+  if (!el('episode').options.length) { clearView('请选择数据目录以抽样预览。'); return; }
+  clearView('正在计算切点…');
+  timer=setTimeout(async()=>{
+    try {
+      const query=analysisQuery(); query.set('episode',el('episode').value);
+      const result=await json('/api/analysis?'+query);
+      if (id!==version) return;
+      data=result;
+      const previous=el('camera').value;
+      el('camera').replaceChildren(...data.cameras.map(name=>new Option(name,name)));
+      if (data.cameras.includes(previous)) el('camera').value=previous;
+      else if (data.cameras.includes('head')) el('camera').value='head';
+      const n=data.scores[0].length;
+      const tail=tailView();
+      data.first=tail?n-data.stop:data.cut;
+      data.last=tail?n-1-data.cut:data.stop-1;
+      if(tail){
+        data.scores.forEach(series=>series.reverse());
+        if(data.onset!==null)data.onset=n-1-data.onset;
+      }
+      data.cut=tail?data.last:data.first;
+      el('frame').max=n-1; el('frame').value=data.cut;
+      const motion=data.onset===null?'此端未检测到持续运动':(tail?'反向越阈帧 #':'运动起点 #')+data.onset;
+      el('report').textContent='首个保留帧 #'+data.first+' · 最后保留帧 #'+data.last+
+        ' · 开头裁去 '+data.first+' 帧，结尾裁去 '+(n-1-data.last)+' 帧 · '+motion;
+      showTriggers(data, Number(query.get('sustain')));
+      draw(); photos();
+    } catch(err) { if(id===version){clearView('轨迹加载失败');el('error').textContent=err.message;} }
+  },140);
+}
+function setImage(key,url,blank) {
+  const img=el(key), empty=el(key+'Blank');
+  if (!url) {img.hidden=true;img.removeAttribute('src');empty.hidden=false;empty.textContent=blank;return;}
+  if(img.getAttribute('src')===url)return;
+  img.hidden=true;empty.hidden=false;empty.textContent='读取中…';
+  img.onload=()=>{img.hidden=false;empty.hidden=true;};
+  img.onerror=()=>{img.hidden=true;empty.hidden=false;empty.textContent='此帧读取失败';};
+  img.src=url;
+}
+let photoCache=null;
+function releasePhotos(){
+  if(photoCache){
+    photoCache.controller.abort();
+    for(const url of photoCache.urls.values())URL.revokeObjectURL(url);
+    photoCache=null;
+  }
+  el('photoStatus').textContent='';
+  el('retryPhotos').hidden=true;
+}
+async function preloadPhotos(cache,focus){
+  try{
+    const query=new URLSearchParams({episode:cache.episode,camera:cache.camera,focus});
+    const response=await fetch('/api/frames?'+query,{signal:cache.controller.signal});
+    if(!response.ok)throw Error((await response.json()).error || response.statusText);
+    const reader=response.body.pipeThrough(new TextDecoderStream()).getReader();
+    let pending='';
+    while(true){
+      const {done,value}=await reader.read();
+      if(cache!==photoCache)return;
+      if(done)break;
+      pending+=value;
+      let newline;
+      while((newline=pending.indexOf('\n'))>=0){
+        const batch=JSON.parse(pending.slice(0,newline)); pending=pending.slice(newline+1);
+        if(batch.error)throw Error(batch.error);
+        for(const [index,encoded] of batch){
+          const bytes=Uint8Array.fromBase64 ? Uint8Array.fromBase64(encoded) :
+            Uint8Array.from(atob(encoded),ch=>ch.charCodeAt(0));
+          cache.urls.set(index,URL.createObjectURL(new Blob([bytes],{type:'image/jpeg'})));
+        }
+        el('photoStatus').textContent='已预载 '+cache.urls.size+' / '+cache.count+' 帧';
+        renderPhotos();
+      }
+    }
+    if(cache.urls.size!==cache.count)throw Error('图像传输未完成');
+  }catch(error){
+    if(cache!==photoCache || cache.controller.signal.aborted)return;
+    cache.controller.abort();
+    el('photoStatus').textContent='预载中断 · '+error.message;
+    el('retryPhotos').hidden=false;
+  }
+}
+function photos(){
+  if(!data)return;
+  const camera=el('camera').value,episode=el('episode').value;
+  if(photoCache?.episode!==episode || photoCache?.camera!==camera){
+    releasePhotos();
+    if(camera){
+      photoCache={episode,camera,count:data.scores[0].length,urls:new Map(),warm:new Map(),controller:new AbortController()};
+      el('photoStatus').textContent='正在预载切点附近画面…';
+      preloadPhotos(photoCache,data.cut);
+    }
+  }
+  renderPhotos();
+}
+function renderPhotos(){
+  if(!data || (photoCache && photoCache.episode!==el('episode').value))return;
+  const i=Number(el('frame').value), neighbor=tailView()?data.last+1:data.first-1;
+  const discarded=neighbor>=0 && neighbor<data.scores[0].length;
+  const cache=photoCache;
+  const blank=cache?'等待此帧预载…':'无相机画面';
+  setImage('before',discarded?cache?.urls.get(neighbor):null,discarded?blank:'此端没有裁去的帧');
+  setImage('current',cache?.urls.get(i),blank);
+  if(cache){
+    // Keep adjacent decoded images warm without keeping a full decoded movie in memory.
+    for(const index of cache.warm.keys())if(Math.abs(index-i)>4)cache.warm.delete(index);
+    for(let j=i-4;j<=i+4;j++){
+      if(cache.urls.has(j) && !cache.warm.has(j)){
+        const image=new Image(); image.src=cache.urls.get(j); cache.warm.set(j,image);
+        image.decode().catch(()=>{});
+      }
+    }
+  }
+  el('beforeLabel').textContent=discarded?(tailView()?'结尾首个裁去帧':'开头最后裁去帧')+' · #'+neighbor:'';
+  el('currentLabel').textContent=(i===data.cut?el('cutLegend').textContent:
+    i<data.first || i>data.last?'裁剪区':'保留区')+' · #'+i;
+}
+function draw() {
+  const canvas=el('plot'), w=canvas.clientWidth,h=canvas.clientHeight,dpr=window.devicePixelRatio || 1;
+  canvas.width=w*dpr;canvas.height=h*dpr;
+  const ctx=canvas.getContext('2d');ctx.scale(dpr,dpr);
+  if(!data)return;
+  const n=data.scores[0].length, i=Number(el('frame').value), focused=el('range').value==='cut';
+  const lo=focused ? Math.max(0,Math.min(data.cut,i)-32) : 0;
+  const hi=focused ? Math.min(n-1,Math.max(data.cut,i,data.onset??data.cut)+40) : n-1;
+  const left=45,right=w-15,top=18,bottom=h-28;
+  const x=f=>left+(right-left)*(f-lo)/Math.max(1,hi-lo);
+  let max=1.4;
+  for(const series of data.scores) for(let j=lo;j<=hi;j++)max=Math.max(max,series[j]*1.07);
+  const y=v=>bottom-(bottom-top)*v/max;
+  bounds={lo,hi,left,right};
+  function line(x1,y1,x2,y2,color,dash=[]) {
+    ctx.beginPath();ctx.setLineDash(dash);ctx.strokeStyle=color;ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke();ctx.setLineDash([]);
+  }
+  ctx.fillStyle='#e5eae9';
+  ctx.fillRect(left,top,Math.max(0,Math.min(right,x(data.first-.5))-left),bottom-top);
+  const tailStart=Math.max(left,Math.min(right,x(data.last+.5)));
+  ctx.fillRect(tailStart,top,right-tailStart,bottom-top);
+  ctx.fillStyle='#41575b';ctx.font='12px sans-serif';ctx.textAlign='right';
+  for(const level of [0,1,max]) {
+    line(left,y(level),right,y(level),'#bac8c6',level===1?[4,3]:[]);
+    ctx.fillText(level===max?level.toFixed(1):String(level),left-6,y(level)+3);
+  }
+  ctx.textAlign='center';
+  const ticks=new Set(Array.from({length:6},(_,j)=>Math.round(lo+(hi-lo)*j/5)));
+  for(const frame of ticks)ctx.fillText(frame,x(frame),bottom+17);
+  data.scores.forEach((series,k)=>{
+    ctx.strokeStyle=['#3367a0','#bd7432'][k];ctx.lineWidth=1.8;ctx.beginPath();
+    for(let j=lo;j<=hi;j++){if(j===lo)ctx.moveTo(x(j),y(series[j]));else ctx.lineTo(x(j),y(series[j]));}ctx.stroke();
+  });
+  line(x(data.cut),top,x(data.cut),bottom,'#007c65');
+  if(i!==data.cut)line(x(i),top,x(i),bottom,'#394a50',[3,3]);
+}
+function selectFrame(value) {
+  if(!data)return;
+  el('frame').value=value;draw();renderPhotos();
+}
+el('plot').onclick=e=>{
+  if(!data)return;
+  const {lo,hi,left,right}=bounds;
+  selectFrame(Math.max(lo,Math.min(hi,Math.round(lo+(e.offsetX-left)/(right-left)*(hi-lo)))));
+};
+form.oninput=()=>{queueAnalysis();queueStats();};form.onsubmit=e=>e.preventDefault();
+el('episode').onchange=queueAnalysis;el('range').onchange=draw;el('camera').onchange=photos;
+el('retryPhotos').onclick=()=>{releasePhotos();photos();};
+el('frame').oninput=e=>selectFrame(e.target.value);el('returnCut').onclick=()=>{if(data)selectFrame(data.cut);};
+new ResizeObserver(draw).observe(el('plot'));
+(async()=>{
+  const catalog=await json('/api/catalog');
+  el('episode').replaceChildren(...catalog.files.map((path,i)=>new Option(path,i)));
+  for(const [name,value] of Object.entries(catalog.defaults))form.elements.namedItem(name).value=value;
+  if (location.pathname==='/trim-review' && parent!==window) {
+    window.trimPreview = {
+      settings() {
+        if (!form.reportValidity() || [...form.querySelectorAll('[step=any]')].some(input=>input.valueAsNumber<=0))
+          throw Error('请填写有效的裁剪阈值和帧数');
+        return Object.fromEntries(new FormData(form));
+      },
+      ends(head,tail) {
+        bothEnds=head && tail;
+        el('sideSelector').hidden=!bothEnds;
+        if(!bothEnds)el('side').value=tail?'tail':'head';
+        refreshSide();
+      },
+      sampleSource(source, isLerobot=false) {
+        statsSource=source;
+        lerobotInput=isLerobot;
+        document.body.classList.toggle('lerobot-input',isLerobot);
+        statsKey=null;
+        queueStats();
+      }
+    };
+    window.frameElement.dispatchEvent(new Event('previewready'));
+  }
+  queueAnalysis();
+  queueStats();
+})().catch(err=>{clearView('无法读取轨迹列表');el('error').textContent=err.message;});
+</script></html>

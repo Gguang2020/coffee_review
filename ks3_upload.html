@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LeRobot 数据集上传</title>
+<style>
+:root{font:15px/1.55 "Inter","Microsoft YaHei",sans-serif;color:#183b35;background:#f2f5f3;accent-color:#16644e}
+*{box-sizing:border-box}body{margin:0}header,main{max-width:1420px;margin:auto;padding:0 clamp(16px,4vw,60px)}
+header{margin-top:38px;margin-bottom:22px}h1{font-size:clamp(26px,3vw,40px);letter-spacing:-.04em;line-height:1.2;margin:0 0 8px}h2{margin:0;font-size:19px}small,code{color:#53655f;overflow-wrap:anywhere}code{font:13px/1.5 "IBM Plex Mono",monospace}
+main{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(320px,.75fr);gap:18px;align-items:start;padding-bottom:32px}
+section{border:1px solid #d5dfd8;border-radius:10px;background:white;overflow:hidden}.head,.bar,footer{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 20px} .head{border-bottom:1px solid #e4eae6}.bar{background:#f8faf8;flex-wrap:wrap}
+input,button{font:inherit}input[type=text]{width:100%;padding:8px;border:1px solid #bbccc4;border-radius:5px}button{cursor:pointer;padding:7px 13px;color:inherit;background:white;border:1px solid #c6d4cb;border-radius:5px}button:disabled{opacity:.5;cursor:default}input[type=checkbox]{width:16px;height:16px}
+.row{display:flex;gap:12px;padding:12px 20px;border-bottom:1px solid #e8eeea;align-items:start;cursor:pointer}.row:hover{background:#f5faf6}.row:has(:checked){background:#ebf6ef}.row strong,.job strong{display:block;overflow-wrap:anywhere;font-size:14px}.row small{display:block}.target{padding:14px 20px;display:grid;gap:6px}.target code{font-size:12px}
+#list{max-height:54vh;overflow:auto}footer{border-top:1px solid #e4eae6}#start{background:#17694f;color:white;border:0;font-weight:600;padding:9px 18px}.job{padding:16px 20px;border-bottom:1px solid #e8eeea;overflow-wrap:anywhere}.job code{display:block;margin:5px 0}.meter{display:flex;align-items:center;gap:10px;font-size:13px}.meter progress{flex:1;min-width:0;width:100%}.error{color:#993d26}.empty{color:#63766c;padding:20px}.notice{padding:0 20px}#queue{max-height:76vh;overflow:auto}p:empty{display:none}
+@media(max-width:900px){main{grid-template-columns:1fr}header{margin-top:20px}#queue{max-height:none}}
+</style>
+<header><h1>LeRobot 数据集上传</h1><code id="root"></code></header>
+<main><section><div class="head"><h2>选择数据集</h2><button id="refresh">刷新列表</button></div>
+<div class="bar"><label><input type="checkbox" id="all"> 全选</label><small id="count"></small></div>
+<div id="list"></div>
+<div class="target"><label for="folder">KS3 目标子目录</label><code id="prefix"></code><input type="text" id="folder" placeholder="可留空，例如 make_coffee"></div>
+<footer><span id="selection">已选 0 个</span><button id="start" disabled>上传选中数据集</button></footer><p id="error" role="alert" class="notice error"></p></section>
+<section><div class="head"><h2>上传进度</h2><small id="summary"></small><button id="pause" type="button" hidden>暂停上传</button></div><div id="queue"></div><p id="connection" class="notice error" role="status"></p></section></main>
+<script>
+const el=id=>document.getElementById(id);
+let items=[], prefix='', busy=false, submitting=false, selected=new Set();
+function node(tag,text,cls){
+  const element=document.createElement(tag);
+  if(text!=null) element.textContent=text;
+  if(cls) element.className=cls;
+  return element;
+}
+async function request(url,options){
+  const response=await fetch(url,options), data=await response.json();
+  if(!response.ok) throw Error(data.error || response.statusText);
+  return data;
+}
+function target(item){
+  const folder=el('folder').value.trim().replace(/^\/+|\/+$/g,'');
+  return [prefix,folder,item.suffix].filter(Boolean).join('/');
+}
+function controls(){
+  el('selection').textContent='已选 '+selected.size+' 个';
+  el('all').checked=items.length>0 && selected.size===items.length;
+  el('all').indeterminate=selected.size>0 && selected.size<items.length;
+  el('start').disabled=!selected.size||busy||submitting;
+}
+function renderList(){
+  const entries=items.map(item=>{
+    const row=node('label',null,'row'), box=node('input'), body=node('div');
+    box.type='checkbox'; box.checked=selected.has(item.path);
+    box.onchange=()=>{if(box.checked)selected.add(item.path);else selected.delete(item.path);controls()};
+    body.append(node('strong',item.path.split('/').slice(0,-1).join('/')||item.path),
+                node('small',(item.annotated?'带 subtask':'原始数据')+' · '+(item.episodes??'—')+' 条'),
+                node('code',target(item)));
+    row.append(box,body);return row;
+  });
+  el('list').replaceChildren(...(entries.length?entries:[node('div','当前目录没有 LeRobot 数据集','empty')]));
+  el('count').textContent=items.length+' 个数据集'; controls();
+}
+async function scan(){
+  try{
+    const data=await request('/api/datasets');items=data.items;prefix=data.prefix;
+    el('prefix').textContent=prefix+'/';el('root').textContent=data.root;
+    selected=new Set(items.filter(i=>selected.has(i.path)).map(i=>i.path));
+    renderList();el('error').textContent='';
+  }catch(e){el('error').textContent=e.message}
+}
+function renderStatus(status){
+  busy=status.running;controls();
+  el('pause').hidden=!status.running;
+  el('pause').textContent=status.paused?'继续上传':'暂停上传';
+  const jobs=status.items;
+  el('summary').textContent=jobs.length?jobs.filter(j=>j.state==='已完成').length+' / '+jobs.length+' 已完成':'';
+  el('queue').replaceChildren(...jobs.map(j=>{
+    const row=node('div',null,'job'), meter=node('div',null,'meter'), bar=node('progress');
+    bar.max=100;if(j.percent!=null)bar.value=j.percent;
+    row.append(node('strong',j.path),node('code',j.destination));
+    meter.append(node('span',[status.paused&&j.state==='上传中'?'已暂停':j.state,j.phase].filter(Boolean).join(' · ')));
+    if(j.percent!=null || j.state==='上传中')meter.append(bar);
+    if(j.percent!=null)meter.append(node('span',j.percent+'%'));
+    if(j.state==='上传中'){
+      const rate=status.paused?0:j.speed_mb_s;
+      meter.append(node('span','上传速度 '+(rate==null?'—':rate.toFixed(2))+' MB/s'));
+    }
+    row.append(meter,node('small',j.detail,j.state==='失败'?'error':''));return row;
+  }));
+  if(!jobs.length)el('queue').append(node('div','等待选择数据集','empty'));
+}
+async function poll(){
+  try{renderStatus(await request('/api/status'));el('connection').textContent=''}
+  catch(e){el('connection').textContent='进度连接中断，正在重连'}
+  setTimeout(poll,1000);
+}
+el('all').onchange=()=>{selected=new Set(el('all').checked?items.map(i=>i.path):[]);renderList()};
+el('folder').oninput=renderList;el('refresh').onclick=scan;
+el('pause').onclick=async()=>{
+  el('pause').disabled=true;
+  try{
+    const status=await request('/api/pause',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({paused:el('pause').textContent==='暂停上传'})});
+    renderStatus(status);
+  }catch(e){el('connection').textContent=e.message}
+  finally{el('pause').disabled=false}
+};
+el('start').onclick=async()=>{
+  submitting=true;controls();el('error').textContent='';
+  try{
+    const status=await request('/api/upload',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({paths:[...selected],folder:el('folder').value.trim()})});
+    renderStatus(status);
+  }catch(e){el('error').textContent=e.message}
+  finally{submitting=false;controls()}
+};
+scan();poll();
+</script>
+</html>
